@@ -47,7 +47,7 @@ class WorkspaceTests(unittest.TestCase):
         with patch.object(
             bridge, "VaseDesign", return_value=SimpleNamespace(errors=[], closed=False)
         ):
-            for export in (bridge.export_stl, bridge.export_3mf, bridge.export_lid):
+            for export in (bridge.export_stl, bridge.export_3mf):
                 with self.assertRaises(ValueError):
                     export("{}")
 

@@ -128,31 +128,6 @@ def print_steps(d, path: str, parts: int, where: str = "your slicer") -> str:
             f"<b>{d.grams:.0f} g</b> of filament.</li></ol>")
 
 
-def lid_steps(lid, path: str, where: str = "your slicer") -> str:
-    """After Save the lid for printing: where the file is, how to print it, and how it goes on (HTML)."""
-    notes = "".join(f"<li>{n}</li>" for n in lid.notes)
-    return (f"<p>Saved <b>{os.path.basename(path)}</b><br>in {os.path.dirname(path)}</p>"
-            f"<p>The lid: {lid.info()}.</p>"
-            f"<ol><li>Open it in {where} (the button below, or File ▸ Import).</li>"
-            "<li>Print it with your <b>usual settings</b>, <b>Spiral vase off</b>, <b>no supports</b>: it lies flat, "
-            "its springs' posts standing up, just as it is in the file.</li>"
-            f"<li>It takes about <b>{duration(lid.seconds)}</b> and <b>{lid.grams:.0f} g</b> of filament.</li>"
-            "<li>It goes in like a bayonet. Put the box of tissues in the cover and turn them over together, the "
-            "open end up. Hold the lid posts down and <b>lay it in</b> against one end, leaving a gap of about "
-            f"{lid.slide:.0f} mm at the other - the end its arrow points to. It drops in flat, a little way inside "
-            "the rim, only the right way round: if it won't, turn it round.</li>"
-            f"<li><b>Press it in</b> about {lid.dip:.0f} mm, against its springs, and <b>slide it along</b> into the "
-            "gap <b>till it clicks</b>: its four ears pass under the teeth inside the cover's long sides and spring "
-            "up into the pockets beyond them, onto flat ledges. Now it can't slide back unless it is pressed in "
-            "again first, and the box of tissues' weight presses the other way.</li>"
-            "<li>To change the tissues, turn it over, <b>press the lid in and slide it back</b>: it springs up, "
-            "and lifts out.</li>"
-            "<li>The catches are inside the cover's long sides, by the corners: a cover printed before Vaseinator "
-            "1.17 has none, so print the cover again too.</li>"
-            "<li>If the lid rattles when it is home, print it again with Advanced ▸ Tissue box ▸ <b>Lid grip</b> a "
-            f"step firmer; if it is hard to press in, a step gentler.</li>{notes}</ol>")
-
-
 PRINTING_HELP = ("<p><b>Save for printing</b> saves the vase as a 3MF and says how to print it. Advanced ▸ "
                  "Printing ▸ <b>Print as</b> chooses how:</p>"
                  "<ul><li><b>Normal print</b> (the usual): printed like any other print, the wall in the model. "

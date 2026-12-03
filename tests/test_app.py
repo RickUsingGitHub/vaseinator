@@ -508,7 +508,7 @@ def masks(t):
 
 
 def box(t):
-    """A tissue box cover: sized by the box of tissues, with a hole to pick, and its lid."""
+    """A tissue box cover: sized by the box of tissues, with a hole to pick."""
     qapp, win, tmp, out, shown, check, settle, choose = t
     sp = win.simple
     win.use_gallery("Lace Tissue Cube")
@@ -535,25 +535,9 @@ def box(t):
           and len(shown) == told and all(edge_check(f)[0] for _, _, f, _, _ in read_3mf(out["3mf"])))
     win.steps.close()
     os.remove(out["3mf"])
-    check("... a lid can be saved for it", sp.lid.isVisibleTo(sp) and win.a_lid.isEnabled())
-    sp.lid.click()
-    qapp.processEvents()
-    words = " ".join(lab.text() for lab in win.steps.findChildren(QLabel))
-    [(name, v3, f3, fil, pos)] = read_3mf(out["3mf"])
-    check("Save a lid writes the lid, closed, and says how to print it and put it on", name.endswith(" lid")
-          and edge_check(f3)[0] and v3[:, 2].max() < 20.0 and win.steps.isVisible() and "till it clicks" in words
-          and "4 ears" in words)
-    win.steps.close()
     win.set_simple_mode(False, remember=False)
     check("Advanced shows the box's settings, not the ones it sets itself", win._wanted("box_corner")
-          and not win._wanted("height") and not win._wanted("twist") and not win._wanted("tissue_length")
-          and win._wanted("lid_grip") and win._wanted("lid_open"))
-    built = win.design
-    win.widgets["lid_open"].setChecked(False)
-    qapp.processEvents()
-    check("... and the lid's settings change the lid, not the cover: it isn't built again",
-          win.design is built and not win.regen_timer.isActive() and not built.p.lid_open
-          and win._current_design() is built)
+          and not win._wanted("height") and not win._wanted("twist") and not win._wanted("tissue_length"))
 
 
 def look(t):
@@ -564,8 +548,7 @@ def look(t):
     win.set_simple_mode(True, remember=False)
     settle()
     check("a vase shows Tall and Wide again", sp.size_row.isVisibleTo(sp) and not sp.head_row.isVisibleTo(sp)
-          and not sp.box_row.isVisibleTo(sp) and sp.above.isVisibleTo(sp) and not sp.lid.isVisibleTo(sp)
-          and not win.a_lid.isEnabled())
+          and not sp.box_row.isVisibleTo(sp) and sp.above.isVisibleTo(sp))
     pt = QApplication.font().pointSizeF()
     win.a_big.trigger()
     qapp.processEvents()

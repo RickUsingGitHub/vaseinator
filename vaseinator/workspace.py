@@ -329,6 +329,6 @@ CALIBRATION_HELP = (
     "Print all five socket-and-pin pairs with the material and settings intended for your design. "
     "Left to right: 0.1, 0.2, 0.3, 0.4 and 0.5 mm radial clearance (diametral gaps are twice these). "
     "Pins are 10 mm across; every piece is 3 mm tall. Try each pin in its socket. "
-    "Choose the clearance that slides or grips as you need. This is a general fit test, not a lid-latch test; "
+    "Choose the clearance that slides or grips as you need. This is a general fit test; "
     "it does not automatically change the design. Keep the pairs in order when arranging them in the slicer."
 )
