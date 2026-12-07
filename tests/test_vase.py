@@ -24,8 +24,9 @@ from vaseinator.geometry import (BOX_ROOM, BOX_TOP_ROOM, TISSUE_EDGE, TOLERANCE,
 from vaseinator import hollow  # noqa: E402
 from vaseinator.params import (ALMOND_EYES, BANDS, BY_FUNCTION, CHIN_MOUTH, CIRCLE, DIAMOND, DRAWN, ELLIPSE, EVENLY,  # noqa: E402
                                FAKE_VASE, FLOWER, GEAR, GRADIENT, GRILLE_MOUTH,
-                               NO_HOLES, ONE_COLOUR, OPEN_MOUTH, OWN,
-                               NO_TISSUE, POLYGON, RAISED_NOSE, REAL_VASE, RECTANGLE, ROUND, ROUND_EYES, SAME, SLOTS,
+                               NO_HOLES, NO_LID, ONE_COLOUR, OPEN_MOUTH, OWN,
+                               NO_TISSUE, POLYGON, RAISED_NOSE, REAL_VASE, RECTANGLE, ROUND, ROUND_EYES, SAME,
+                               SCREW_LID, SLIP_LID, SLOTS,
                                STAR, STRIPES, SWING, TISSUE_OVAL, TISSUE_ROUND, TISSUE_SLOT, VORONOI, VaseParams,
                                load_design, save_design)
 from vaseinator.presets import GALLERY, PRINTER_KEYS, gallery_design, plain_design, surprise  # noqa: E402
@@ -826,6 +827,119 @@ def test_surprises_respect_the_printer():
         assert not d.errors, (seed, d.errors)
         assert d.H <= 120.0 and p.soften
         assert d.worst <= p.max_overhang + TOLERANCE, (seed, d.worst)
+
+
+def test_matching_slip_fit_lids():
+    # Works across circular, polygonal, flower, drawn, and low-poly vases
+    cases = [
+        ("circle", plain(height=90.0, lid=SLIP_LID, lid_height=10.0, lid_clearance=0.35)),
+        ("flower", VaseParams(height=100.0, shape1=FLOWER, count1=6, depth1=0.18, twist=45.0,
+                              lid=SLIP_LID, lid_height=12.0, lid_clearance=0.4)),
+        ("hexagon", plain(height=90.0, shape1=POLYGON, count1=6, sharp1=0.2, lid=SLIP_LID)),
+        ("drawn", VaseParams(height=90.0, shape1=DRAWN, repeat1=3, lid=SLIP_LID, lid_height=10.0)),
+        ("lowpoly", plain(height=90.0, facets=True, facets_around=12, facets_up=6, lid=SLIP_LID)),
+    ]
+    for label, p in cases:
+        d = VaseDesign(p)
+        assert not d.errors, (label, d.errors)
+        assert d.normal, label
+        assert d.lid_verts is not None and d.lid_faces is not None, label
+        ok_lid, bad_lid = edge_check(d.lid_faces)
+        assert ok_lid, (label, bad_lid)
+        assert mesh_volume(d.lid_verts, d.lid_faces) > 0, label
+        ok_all, bad_all = edge_check(d.shell_faces)
+        assert ok_all, (label, bad_all)
+        assert d.closed, label
+        assert d.worst <= p.max_overhang + TOLERANCE, (label, d.worst)
+        # Lid rests flat on z = 0 beside the vase (no overlap in X)
+        assert abs(d.lid_verts[:, 2].min()) < 1e-6, label
+        assert abs(d.lid_verts[:, 2].max() - (p.lid_thickness + p.lid_height)) < 1e-4, label
+        assert "Lid" in d.info() and "Slip-fit" in d.info()["Lid"], label
+
+    # Multi-colour bands + slip-fit lid exports as vase bands + lid part in 3MF, and watertight STL
+    p = plain(height=90.0, colour_style=BANDS, band_count=2, colours_used=2, lid=SLIP_LID)
+    d = VaseDesign(p)
+    parts = d.export_parts()
+    assert len(parts) == 3, len(parts)
+    for fil, v, f in parts:
+        assert edge_check(f)[0], fil
+    with tempfile.TemporaryDirectory() as tmp:
+        p3 = os.path.join(tmp, "vase_lid.3mf")
+        cols = p.colors()
+        named = [(f"band {k + 1}" if k < 2 else "vase lid", v, f, fil, cols[fil]) for k, (fil, v, f) in enumerate(parts)]
+        write_3mf(p3, "vase", named, d.bed_position())
+        back = read_3mf(p3)
+        assert len(back) == 3 and back[-1][0] == "vase lid"
+        ps = os.path.join(tmp, "vase_lid.stl")
+        v_stl, f_stl = d.export_mesh()
+        assert edge_check(f_stl)[0]
+        write_stl(ps, v_stl, f_stl, "vase")
+        _, f_back = read_stl(ps)
+        assert len(f_back) == len(f_stl)
+
+
+def test_matching_screw_on_lids():
+    # Works on circular, flower, polygon, and drawn vases, and respects tight overhang limits
+    cases = [
+        ("circle", plain(height=90.0, lid=SCREW_LID, lid_height=12.0, lid_clearance=0.35, lid_thread_pitch=3.2)),
+        ("flower", VaseParams(height=100.0, shape1=FLOWER, count1=7, depth1=0.15, twist=60.0,
+                              lid=SCREW_LID, lid_height=12.0, lid_clearance=0.35, lid_thread_pitch=3.2)),
+        ("tight_overhang", plain(height=90.0, max_overhang=35.0, lid=SCREW_LID, lid_height=12.0,
+                                 lid_clearance=0.35, lid_thread_pitch=3.6, lid_grip=False)),
+        ("drawn", VaseParams(height=90.0, shape1=DRAWN, repeat1=5, lid=SCREW_LID, lid_height=10.0)),
+    ]
+    for label, p in cases:
+        d = VaseDesign(p)
+        assert not d.errors, (label, d.errors)
+        assert d.normal and d.lid_spec is not None and d.lid_verts is not None, label
+        ok_lid, bad_lid = edge_check(d.lid_faces)
+        assert ok_lid, (label, bad_lid)
+        assert mesh_volume(d.lid_verts, d.lid_faces) > 0, label
+        ok_all, bad_all = edge_check(d.shell_faces)
+        assert ok_all, (label, bad_all)
+        assert d.closed, label
+        assert d.worst <= p.max_overhang + TOLERANCE, (label, d.worst, p.max_overhang)
+        assert abs(d.lid_verts[:, 2].min()) < 1e-6, label
+        assert "Lid" in d.info() and "Screw-on" in d.info()["Lid"], label
+
+        # Verify thread engagement and exact radial clearance after flipping lid 180 deg around X
+        s = d.lid_spec
+        assert s["depth"] > 0.4, (label, s["depth"])
+        assert s["r_major"] > s["r_minor"] + s["clearance"], (label, s)  # threads actually interlock
+        # Check radial gap between vase male thread and lid female thread across the engaged zone
+        from vaseinator import lid as lid_mod
+        z_test = np.linspace(0.0, s["neck_h"], 40)[:, None]
+        th_test = np.linspace(0.0, 2.0 * math.pi, 64, endpoint=False)[None, :]
+        u = z_test / s["pitch"] - th_test / (2.0 * math.pi)
+        prof = lid_mod.thread_profile(u, s["flat_crest"], s["flat_root"])
+        r_male = s["r_minor"] + s["depth"] * prof
+        r_female = (s["r_major"] + s["clearance"]) - s["depth"] * (1.0 - prof)
+        gap = r_female - r_male
+        assert float(gap.min()) >= s["clearance"] - 1e-9, (label, float(gap.min()), s["clearance"])
+        assert float(gap.max()) <= s["clearance"] + 1e-9, (label, float(gap.max()), s["clearance"])
+
+    # Settings rules: turning on lid clears closed_top and switches REAL_VASE to FAKE_VASE
+    p = VaseParams(vase_mode=REAL_VASE, closed_top=True)
+    touched, msg = change(p, "lid", SCREW_LID)
+    assert p.lid == SCREW_LID and not p.closed_top and p.vase_mode == FAKE_VASE
+    assert "closed_top" in touched and "vase_mode" in touched and msg
+    assert wanted(p, "lid_height") and wanted(p, "lid_thread_pitch") and wanted(p, "lid_grip")
+    change(p, "lid", SLIP_LID)
+    assert wanted(p, "lid_height") and not wanted(p, "lid_thread_pitch") and not wanted(p, "lid_grip")
+
+    # Web bridge parity: start, apply, build, export_3mf, export_stl
+    from web import bridge
+    start_data = json.loads(bridge.start())
+    assert len(start_data["lid_options"]) == 3
+    res = json.loads(bridge.apply(json.dumps(plain().to_dict()), "lid", json.dumps(SCREW_LID)))
+    assert res["params"]["lid"] == SCREW_LID and res["params"]["vase_mode"] == FAKE_VASE
+    meta_s, v_b, f_b, c_b, l_b = bridge.build(json.dumps(res["params"]), False)
+    meta = json.loads(meta_s)
+    assert not meta["errors"] and meta["ok"] and "Lid" in meta["info"]
+    data_3mf, steps = bridge.export_3mf(json.dumps(res["params"]))
+    assert len(data_3mf) > 1000 and "screw it onto the threaded neck" in steps
+    data_stl = bridge.export_stl(json.dumps(res["params"]))
+    assert len(data_stl) > 1000
 
 
 def main(words=()):

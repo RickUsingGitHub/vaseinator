@@ -8,10 +8,10 @@ from __future__ import annotations
 from . import sections
 from .geometry import box_shape
 from .params import (ALMOND_EYES, BANDS, BY_FUNCTION, CHIN_MOUTH, CIRCLE, DIAMOND, DRAWN, EASE, ELLIPSE, EVENLY, FAKE_VASE, GLOSSY,
-                     GRADIENT, GRILLE_MOUTH, MATTE, NO_EYES, NO_HOLES, NO_MOUTH, NO_NOSE, NO_TISSUE, ONE_COLOUR,
-                     OPEN_MOUTH, OWN, OWN_PROFILE, PEBBLE, RAISED_NOSE, REAL_VASE, ROUND, ROUND_EYES, SAME, SHAPES,
-                     SILK, SLOTS, SLOW_DOWN, SPEED_UP, STRIPES, SWING, TISSUE_OVAL, TISSUE_ROUND, TISSUE_SLOT,
-                     TRANSLUCENT, VORONOI, VaseParams, colour_style_of, face_holes, needs_normal)
+                     GRADIENT, GRILLE_MOUTH, MATTE, NO_EYES, NO_HOLES, NO_LID, NO_MOUTH, NO_NOSE, NO_TISSUE, ONE_COLOUR,
+                     OPEN_MOUTH, OWN, OWN_PROFILE, PEBBLE, RAISED_NOSE, REAL_VASE, ROUND, ROUND_EYES, SAME, SCREW_LID,
+                     SHAPES, SILK, SLIP_LID, SLOTS, SLOW_DOWN, SPEED_UP, STRIPES, SWING, TISSUE_OVAL, TISSUE_ROUND,
+                     TISSUE_SLOT, TRANSLUCENT, VORONOI, VaseParams, colour_style_of, face_holes, needs_normal)
 from .presets import outline
 from .shapes import (PROFILES, SHAPE_LABELS, SHAPE_NAMES, change as change_of, progress, sample_points, shape_table,
                      strength, strength_names, style_names)
@@ -37,10 +37,12 @@ MOUTH_CHOICES = [(NO_MOUTH, "None"), (OPEN_MOUTH, "Open"), (GRILLE_MOUTH, "A gri
                  (CHIN_MOUTH, "Open down to the chin")]
 TISSUE_CHOICES = [(TISSUE_SLOT, "A long slot"), (TISSUE_OVAL, "An oval"), (TISSUE_ROUND, "A round hole"),
                   (NO_TISSUE, "None")]
+LID_CHOICES = [(NO_LID, "None"), (SLIP_LID, "Slip-fit"), (SCREW_LID, "Screw-on")]
 # what a tissue box cover sets for itself, from the box it fits: not shown while it is one
 BOX_SETS = {"height", "widest", "profile", "silhouette", "morph", "morph_swings", "morph_curve", "twist", "twist_style",
             "swings", "twist_curve", "lattice", "facets", "facets_around", "facets_up", "facet_rough", "facet_seed",
-            "open_bottom", "closed_top", "around", "worn", "head", "eyes", "nose", "mouth", "straps"}
+            "open_bottom", "closed_top", "around", "worn", "head", "eyes", "nose", "mouth", "straps",
+            "lid", "lid_height", "lid_thickness", "lid_clearance", "lid_thread_pitch", "lid_grip"}
 
 
 def _shape(k: int) -> tuple:
@@ -179,6 +181,25 @@ SPEC = [
         ("around", "Goes round", "float", 30.0, 360.0, 10.0, "°",
          "How far round the wall goes: 360° is all the way round; about 200° makes a mask. The gap\n"
          "is at the back. Printed normally."),
+    ]),
+    ("Lid", [
+        ("lid", "Matching lid", "choice", LID_CHOICES, None, None, "",
+         "Produce a matching lid beside the vase, printed upside down so it needs no supports.\n"
+         "Slip-fit: matches any cross-section shape, with an inner lip that seats into the rim.\n"
+         "Screw-on: adds a circular threaded neck to the vase and a matching internally threaded lid."),
+        ("lid_height", "Lid lip / thread height", "float", 4.0, 60.0, 1.0, " mm",
+         "Slip-fit: how far the inner lip reaches into the vase.\n"
+         "Screw-on: height of the threaded neck and lid skirt."),
+        ("lid_thickness", "Lid top thickness", "float", 1.2, 20.0, 0.2, " mm",
+         "Thickness of the lid's flat top cap."),
+        ("lid_clearance", "Fit clearance", "float", 0.05, 2.0, 0.05, " mm",
+         "Radial gap between the lid and the vase. 0.30–0.40 mm suits most printers;\n"
+         "increase slightly if the fit is tight, or decrease for a snugger fit."),
+        ("lid_thread_pitch", "Thread pitch", "float", 2.0, 8.0, 0.2, " mm",
+         "Distance between neighbouring threads. Coarser pitch (3–4 mm) prints cleanly and\n"
+         "screws on in fewer turns without supports."),
+        ("lid_grip", "Grip ribs", "bool", None, None, None, "",
+         "Subtle vertical ribs round the outside of a screw-on lid for an easy grip."),
     ]),
     ("Masks and helmets", [
         ("worn", "For a head", "bool", None, None, None, "",
@@ -422,6 +443,10 @@ def wanted(p, key) -> bool:
         show = p.mouth == GRILLE_MOUTH
     elif key == "strap_up":
         show = p.straps
+    elif key in ("lid_height", "lid_thickness", "lid_clearance"):
+        show = p.lid != NO_LID
+    elif key in ("lid_thread_pitch", "lid_grip"):
+        show = p.lid == SCREW_LID
     return show
 
 
@@ -516,6 +541,25 @@ def change(p: VaseParams, key: str, value) -> tuple[list, str]:
         if p.worn:
             p.worn = False                                               # a cover, not a mask
             touched.append("worn")
+        if p.lid != NO_LID:
+            p.lid = NO_LID
+            touched.append("lid")
+    elif key == "lid" and value != NO_LID:
+        if p.closed_top:
+            p.closed_top = False
+            touched.append("closed_top")
+        if p.around < 360.0:
+            p.around = 360.0
+            touched.append("around")
+        if p.box:
+            p.box = False
+            touched.append("box")
+    elif key == "closed_top" and value and p.lid != NO_LID:
+        p.lid = NO_LID
+        touched.append("lid")
+    elif key == "around" and value < 360.0 and p.lid != NO_LID:
+        p.lid = NO_LID
+        touched.append("lid")
     elif key == "worn" and value and p.box:
         p.box = False
         touched.append("box")
@@ -531,6 +575,6 @@ def change(p: VaseParams, key: str, value) -> tuple[list, str]:
     if key != "vase_mode" and p.vase_mode == REAL_VASE and needs_normal(p):
         p.vase_mode = FAKE_VASE                       # spiral vase mode prints one closed line a layer
         touched.append("vase_mode")
-        message = ("Holes, a face, a tissue box cover, an open bottom and a wall part way round need a normal "
-                   "print: Print as is now Normal print")
+        message = ("Holes, a face, a tissue box cover, a matching lid, an open bottom and a wall part way round "
+                   "need a normal print: Print as is now Normal print")
     return touched, message

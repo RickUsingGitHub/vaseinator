@@ -18,12 +18,13 @@ import tempfile
 import numpy as np
 
 from vaseinator import __version__, sections
-from vaseinator.choices import (COLOURS, MANY_COLOURS, NO_PATTERN, PATTERNS, SHAPES_FROM_ABOVE, TISSUE_HOLES, pattern_of,
-                                twist_words)
+from vaseinator.choices import (COLOURS, LID_OPTIONS, MANY_COLOURS, NO_PATTERN, PATTERNS, SHAPES_FROM_ABOVE,
+                                TISSUE_HOLES, pattern_of, twist_words)
 from vaseinator.expr import EXAMPLES, FORMULAS
 from vaseinator.geometry import TOLERANCE, VaseDesign, fit_head, require_exportable
-from vaseinator.params import (BY_FUNCTION, CIRCLE, DRAWN, EVENLY, FAKE_VASE, FILE_FORMAT, FILE_VERSION, ONE_COLOUR, OWN,
-                               OWN_PROFILE, POLYGON, REAL_VASE, SAME, TISSUE_OVAL, TISSUE_ROUND, VaseParams)
+from vaseinator.params import (BY_FUNCTION, CIRCLE, DRAWN, EVENLY, FAKE_VASE, FILE_FORMAT, FILE_VERSION, NO_LID,
+                               ONE_COLOUR, OWN, OWN_PROFILE, POLYGON, REAL_VASE, SAME, SCREW_LID, SLIP_LID,
+                               TISSUE_OVAL, TISSUE_ROUND, VaseParams)
 from vaseinator.presets import GALLERY, PRINTER_KEYS, gallery_design, plain_design, slug, surprise
 from vaseinator.report import ABOUT, DRAWING_HELP, PRINTING_HELP, function_help, info_html, print_steps
 from vaseinator.settings import COLOUR_STYLES, LIVE_KEYS, REAL_COLOUR_STYLES, SPEC, TEXT_KEYS, change, wanted
@@ -97,6 +98,7 @@ def start() -> str:
                   for full, pts in PROFILES],
         patterns=[dict(name=n, settings=s) for n, s in PATTERNS],
         tissue_holes=[dict(name=n, value=v) for n, v in TISSUE_HOLES],
+        lid_options=[dict(name=n, value=v) for n, v in LID_OPTIONS],
         no_pattern=NO_PATTERN,
         colours=[dict(name=n, colour=c) for n, c in COLOURS],
         many_colours=[dict(name=n, palette=pal, settings=s, colours=list(palettes[pal]))
@@ -113,7 +115,8 @@ def start() -> str:
         help=dict(printing=PRINTING_HELP, drawing=DRAWING_HELP, about=ABOUT, function=function_help(), colour=function_help(colour=True)),
         constants=dict(SAME=SAME, CIRCLE=CIRCLE, POLYGON=POLYGON, DRAWN=DRAWN, OWN=OWN, OWN_PROFILE=OWN_PROFILE,
                        EVENLY=EVENLY, REAL_VASE=REAL_VASE, FAKE_VASE=FAKE_VASE, ONE_COLOUR=ONE_COLOUR, BY_FUNCTION=BY_FUNCTION,
-                       TISSUE_OVAL=TISSUE_OVAL, TISSUE_ROUND=TISSUE_ROUND),
+                       TISSUE_OVAL=TISSUE_OVAL, TISSUE_ROUND=TISSUE_ROUND,
+                       NO_LID=NO_LID, SLIP_LID=SLIP_LID, SCREW_LID=SCREW_LID),
         defaults=VaseParams().to_dict(),
         plain=plain_design().to_dict(),
     ))
@@ -244,10 +247,19 @@ def export_3mf(text: str):
     colors = d.p.colors()
     parts = d.export_parts()
     base = _name(p)
-    many = len(parts) > 1
-    named = [(f"{base} band {k + 1}" if many else base, v, f, fil, colors[fil]) for k, (fil, v, f) in enumerate(parts)]
+    has_lid = d.lid_verts is not None
+    vase_n = len(parts) - (1 if has_lid else 0)
+    named = []
+    for k, (fil, v, f) in enumerate(parts):
+        if has_lid and k == len(parts) - 1:
+            nm = f"{base} lid"
+        elif vase_n > 1:
+            nm = f"{base} band {k + 1}"
+        else:
+            nm = base
+        named.append((nm, v, f, fil, colors[fil]))
     path = os.path.join(tempfile.gettempdir(), "vase.3mf")
-    write_3mf(path, base, named, (p.bed_x / 2.0, p.bed_y / 2.0, 0.0))
+    write_3mf(path, base, named, d.bed_position())
     with open(path, "rb") as fh:
         data = fh.read()
     steps = print_steps(d, f"{base}.3mf", len(parts))

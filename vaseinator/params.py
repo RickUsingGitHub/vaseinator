@@ -26,6 +26,7 @@ NO_EYES, ALMOND_EYES, ROUND_EYES = 0, 1, 2                # a face: its eyes ...
 NO_NOSE, RAISED_NOSE = 0, 1                               # ... its nose ...
 NO_MOUTH, OPEN_MOUTH, GRILLE_MOUTH, CHIN_MOUTH = 0, 1, 2, 3   # ... and its mouth (CHIN: open down to the chin)
 NO_TISSUE, TISSUE_SLOT, TISSUE_OVAL, TISSUE_ROUND = 0, 1, 2, 3   # the hole in a tissue box cover's top
+NO_LID, SLIP_LID, SCREW_LID = 0, 1, 2                     # a matching lid: none, slip-fit, or screw-on
 MATTE, SILK, GLOSSY, TRANSLUCENT = 0, 1, 2, 3             # how the filament looks in the 3D view
 
 MAX_REPEAT = 100                                          # most copies of a drawn piece round the axis
@@ -169,6 +170,14 @@ class VaseParams:
     tissue_length: float = 130.0  # ... along the box
     tissue_width: float = 36.0    # ... and across it (a round hole: its diameter)
 
+    # --- a matching lid: printed upside down beside the vase (normal print) ---------------------
+    lid: int = NO_LID             # none, slip-fit (push-on), or screw-on (threaded neck and lid)
+    lid_height: float = 12.0      # depth of the lid's lip / threaded neck engagement (mm)
+    lid_thickness: float = 3.0    # thickness of the lid's top cap (mm)
+    lid_clearance: float = 0.35   # radial clearance between vase and lid for a smooth fit (mm)
+    lid_thread_pitch: float = 3.2 # screw-on: thread pitch (mm per turn)
+    lid_grip: bool = True         # screw-on: subtle grip ribs round the outside of the lid
+
     # --- printing -----------------------------------------------------------
     vase_mode: int = FAKE_VASE    # real: spiral vase mode, one solid, one colour (slicers won't change
     #                               filament in it); fake: an ordinary print with walls, the colour
@@ -238,7 +247,8 @@ class VaseParams:
                    "holes": (NO_HOLES, VORONOI, ROUND, DIAMOND, SLOTS),
                    "eyes": (NO_EYES, ALMOND_EYES, ROUND_EYES), "nose": (NO_NOSE, RAISED_NOSE),
                    "mouth": (NO_MOUTH, OPEN_MOUTH, GRILLE_MOUTH, CHIN_MOUTH),
-                   "tissue_hole": (NO_TISSUE, TISSUE_SLOT, TISSUE_OVAL, TISSUE_ROUND)}
+                   "tissue_hole": (NO_TISSUE, TISSUE_SLOT, TISSUE_OVAL, TISSUE_ROUND),
+                   "lid": (NO_LID, SLIP_LID, SCREW_LID)}
         for key, values in allowed.items():
             if getattr(p, key) not in values:
                 setattr(p, key, getattr(fresh, key))
@@ -257,7 +267,9 @@ class VaseParams:
                             ("mouth_width", 2.0, 1000.0), ("mouth_height", 2.0, 400.0),
                             ("mouth_smile", -400.0, 400.0), ("box_length", 20.0, 1000.0),
                             ("box_width", 20.0, 1000.0), ("box_height", 10.0, 1000.0), ("box_corner", 0.0, 500.0),
-                            ("tissue_length", 5.0, 1000.0), ("tissue_width", 5.0, 1000.0)):
+                            ("tissue_length", 5.0, 1000.0), ("tissue_width", 5.0, 1000.0),
+                            ("lid_height", 4.0, 60.0), ("lid_thickness", 1.2, 20.0),
+                            ("lid_clearance", 0.05, 2.0), ("lid_thread_pitch", 2.0, 8.0)):
             setattr(p, key, min(max(getattr(p, key), lo), hi))
         for k in FILAMENTS:
             try:
@@ -273,9 +285,9 @@ def face_holes(p: VaseParams) -> bool:
 
 
 def needs_normal(p: VaseParams) -> bool:
-    """Whether the wall is cut open - holes, an open bottom, part way round, a tissue box cover - so it must be
-    printed normally: spiral vase mode prints one closed line a layer."""
-    return p.holes != NO_HOLES or p.open_bottom or p.around < 360.0 or face_holes(p) or p.box
+    """Whether the wall is cut open or has a lid - holes, an open bottom, part way round, a tissue box cover,
+    or a matching lid - so it must be printed normally: spiral vase mode prints one closed line a layer."""
+    return p.holes != NO_HOLES or p.open_bottom or p.around < 360.0 or face_holes(p) or p.box or p.lid != NO_LID
 
 
 def colour_style_of(p: VaseParams) -> int:

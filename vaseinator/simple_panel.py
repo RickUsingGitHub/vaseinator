@@ -18,9 +18,9 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, 
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
-from .choices import (COLOURS, MANY_COLOURS, NO_PATTERN, PATTERNS, SHAPES_FROM_ABOVE,  # noqa: F401
+from .choices import (COLOURS, LID_OPTIONS, MANY_COLOURS, NO_PATTERN, PATTERNS, SHAPES_FROM_ABOVE,  # noqa: F401
                       TISSUE_HOLES, pattern_of, twist_words)
-from .params import CIRCLE, EVENLY, ONE_COLOUR, OWN, POLYGON, SAME, TISSUE_OVAL, TISSUE_ROUND
+from .params import CIRCLE, EVENLY, NO_LID, ONE_COLOUR, OWN, POLYGON, SAME, SCREW_LID, SLIP_LID, TISSUE_OVAL, TISSUE_ROUND
 from .shapes import PALETTES, PROFILES, pchip, rounded_rectangle, shape_table
 from .spinbox import DoubleSpinBox, Slider
 
@@ -160,6 +160,29 @@ def tissue_icon(kind: int) -> QIcon:
     else:
         xs, ys = rounded_rectangle(16.0, 4.0, 4.0, per=64)
         p.drawPolygon(QPolygonF([QPointF(TILE / 2 + x, TILE / 2 + y) for x, y in zip(xs, ys)]))
+    p.end()
+    return QIcon(pm)
+
+
+def lid_icon(kind: int) -> QIcon:
+    """A vase with no lid, a slip-fit lid lifted slightly above it, or a screw-on lid over a threaded neck."""
+    pm, p = _canvas()
+    p.setPen(QPen(ACCENT.darker(160), 1.5))
+    p.setBrush(ACCENT)
+    # Vase body
+    p.drawRoundedRect(QRectF(12, 24, TILE - 24, TILE - 28), 5, 5)
+    if kind == SLIP_LID:
+        # Flat cap hovering above the rim with a small inner plug underneath
+        p.drawRoundedRect(QRectF(10, 9, TILE - 20, 6), 2, 2)
+        p.drawRect(QRectF(16, 15, TILE - 32, 5))
+    elif kind == SCREW_LID:
+        # Threaded neck + screw cap hovering above
+        p.drawRect(QRectF(17, 17, TILE - 34, 8))
+        p.setPen(QPen(ACCENT.darker(185), 1.3))
+        for y in (19.5, 22.0):
+            p.drawLine(QPointF(16, y), QPointF(TILE - 16, y - 1.2))
+        p.setPen(QPen(ACCENT.darker(160), 1.5))
+        p.drawRoundedRect(QRectF(11, 6, TILE - 22, 8), 2, 2)
     p.end()
     return QIcon(pm)
 
@@ -370,6 +393,13 @@ class SimplePanel(QWidget):
         self.pattern.picked.connect(lambda k: self.changes.emit({**NO_PATTERN, **PATTERNS[k][1]}))
         v.addWidget(self.pattern)
 
+        # a matching lid
+        self.lid_title = _title("Matching lid")
+        v.addWidget(self.lid_title)
+        self.lid = PictureChoice([(n, lid_icon(k), None) for n, k in LID_OPTIONS], 3)
+        self.lid.picked.connect(lambda k: self.param.emit("lid", LID_OPTIONS[k][1]))
+        v.addWidget(self.lid)
+
         # a colour
         v.addWidget(_title("Colour"))
         pals = dict(PALETTES)
@@ -439,6 +469,9 @@ class SimplePanel(QWidget):
             w.setVisible(not p.box)
         for w in (self.box_row, self.tissue_title, self.tissue):
             w.setVisible(p.box)
+        for w in (self.lid_title, self.lid):
+            w.setVisible(not p.box and not p.worn)
+        self.lid.light(next((i for i, (_, k) in enumerate(LID_OPTIONS) if k == p.lid), 0))
         for key, spin in self.box_sizes.items():
             spin.blockSignals(True)
             spin.setValue(round(getattr(p, key) / 10.0, 1))

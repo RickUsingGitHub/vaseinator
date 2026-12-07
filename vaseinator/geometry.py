@@ -22,11 +22,11 @@ import math
 import numpy as np
 
 from .expr import ExprError, compile_expression
-from . import hollow, sections
+from . import hollow, lid as lid_mod, sections
 from .params import (ALMOND_EYES, BANDS, BY_FUNCTION, CHIN_MOUTH, DIAMOND, DRAWN, EVENLY, FAKE_VASE, GRADIENT, GRILLE_MOUTH,
-                     MAX_BANDS, NO_EYES, NO_HOLES, NO_MOUTH, NO_NOSE, NO_TISSUE, ONE_COLOUR, OPEN_MOUTH, OWN,
-                     RAISED_NOSE, REAL_VASE, RECTANGLE, ROUND, SAME, SLOTS, STRIPES, TISSUE_OVAL, TISSUE_ROUND,
-                     VORONOI, VaseParams, colour_style_of, face_holes, needs_normal)
+                     MAX_BANDS, NO_EYES, NO_HOLES, NO_LID, NO_MOUTH, NO_NOSE, NO_TISSUE, ONE_COLOUR, OPEN_MOUTH, OWN,
+                     RAISED_NOSE, REAL_VASE, RECTANGLE, ROUND, SAME, SCREW_LID, SLIP_LID, SLOTS, STRIPES, TISSUE_OVAL,
+                     TISSUE_ROUND, VORONOI, VaseParams, colour_style_of, face_holes, needs_normal)
 from .shapes import (TABLE, TAU, blur, change, lobes_needed, organic, pchip, progress, rounded_rectangle, sample,
                      shape_table, smooth_max, smoothstep, strength)
 
@@ -361,16 +361,26 @@ class VaseDesign:
         if p.vase_mode == REAL_VASE and needs_normal(p):
             p = p.copy()
             p.vase_mode = FAKE_VASE
-            self.notes.append("Holes, a face, a tissue box cover, an open bottom and a wall part way round need a "
-                              "normal print, with walls (spiral vase mode prints one closed line a layer): it is "
-                              "printed normally.")
+            self.notes.append("Holes, a face, a tissue box cover, a matching lid, an open bottom and a wall part way "
+                              "round need a normal print, with walls (spiral vase mode prints one closed line a "
+                              "layer): it is printed normally.")
         if p.closed_top and p.around < 360.0:
             p = p.copy()
             p.closed_top = False
             self.notes.append("A closed top needs the wall all the way round: the top is left open.")
+        if p.lid != NO_LID and (p.closed_top or p.around < 360.0 or p.box):
+            p = p.copy()
+            p.lid = NO_LID
+            self.notes.append("A matching lid needs an open top all the way round: the lid is turned off.")
         self.p = p
         self.draft = draft
         self.pot_rows = None
+        self.lid_verts = None
+        self.lid_faces = None
+        self.lid_lean = None
+        self.lid_spec = None
+        self.lid_offset = 0.0
+        self.neck_h = 0.0
         self.bridge = 0.0
         self.holes_open = False
         self.pattern_open = False
@@ -411,6 +421,8 @@ class VaseDesign:
                         self._shell()                 # low-poly: the facets' own shell
                 self._measure()
                 self._colours()
+                if self.p.lid != NO_LID:
+                    self._build_lid()
                 self._advice()
         except ExprError as exc:
             self.errors.append(f"Your own function: {exc}")
@@ -773,6 +785,22 @@ class VaseDesign:
         if p.box and p.tissue_hole != NO_TISSUE and kb is not None:
             self.floor_hole = self._tissue_hole(Is[kb])
             self.floor_edge = tissue_edge(zb, p.max_overhang)
+        kn = None
+        if p.lid == SCREW_LID and kr is None:
+            self.lid_spec = lid_mod.screw_spec(Os[-1], Is[-1], self.wall, p)
+            z_add, O_add, I_add = lid_mod.neck_rows(float(zs[-1]), Os[-1], Is[-1], self.lid_spec, draft=self.draft)
+            kn = len(zs) - 1
+            self.neck_h = float(z_add[-1] - zs[-1])
+            zs = np.concatenate([zs, z_add])
+            Os = np.concatenate([Os, O_add], axis=0)
+            Is = np.concatenate([Is, I_add], axis=0)
+            fs = np.concatenate([fs, np.full((len(z_add), Os.shape[1]), -1.0)], axis=0)
+            if b is not None:
+                b = np.concatenate([b, np.zeros((len(z_add), Os.shape[1]))], axis=0)
+            if V is not None:
+                V = np.concatenate([V, np.broadcast_to(V[-1:], (len(z_add), Os.shape[1])).copy()], axis=0)
+            self.H = float(zs[-1])
+            self.top = self.H
         if not self.draft:
             # leave out the rows and columns that lie in line with their neighbours: far fewer triangles where the
             # wall is flat or straight, every one kept where a pattern, a hole or a curve needs it
@@ -783,8 +811,8 @@ class VaseDesign:
             if V is not None:
                 per_mm = float(np.median(_colour_rate(zs, Os, V))) or 1.0
                 extra = [V / per_mm, 0.1 * np.sin(TAU * V), 0.1 * np.cos(TAU * V)]
-            zs, Os, Is, fs, b, rk, *more = hollow.simplify(zs, Os, Is, fs, b, [k for k in (kb, kr) if k is not None],
-                                                           extra=extra)
+            zs, Os, Is, fs, b, rk, *more = hollow.simplify(zs, Os, Is, fs, b,
+                                                           [k for k in (kb, kr, kn) if k is not None], extra=extra)
             V = more[0][0] * per_mm if more else None
             kb = None if kb is None else int(np.searchsorted(rk, kb))
             kr = None if kr is None else int(np.searchsorted(rk, kr))
@@ -820,6 +848,8 @@ class VaseDesign:
             self.show_lean = self._lean(self.show_verts, self.show_faces, np.concatenate(ks))
             self.show_fil = np.concatenate(fil)
         self.worst = max(self.worst, side_worst)
+        if self.lid_spec is not None and (self.shell_lean >= 0).any():
+            self.worst = max(self.worst, float(self.shell_lean[self.shell_lean >= 0].max()))
         if self.normal:                               # what is exported, and what the panel counts
             self.triangles = len(faces)
             self.size = verts.max(0) - verts.min(0)
@@ -1014,34 +1044,101 @@ class VaseDesign:
 
     def print_parts(self):
         """The vase for the slicer as [(filament, verts, faces)]: printed normally, the hollow pot, a part for
-        each band of colour; seamless, the solid."""
+        each band of colour; seamless, the solid. When a matching lid is enabled, it is appended as its own part."""
         if not self.normal:
-            return self.band_parts()
-        if self.pot_rows is None:
-            return self._loft_parts()
-        if self.colour_parts is not None:
-            return [(fil, v, f) for fil, v, f, _ in self.colour_parts]
-        zs, Os, Is, fs, kb, kr, swollen = self.pot_rows
-        floor = kb is not None
-        # bands start on top of the floor, and the solid point of a closed top is one with the band below it
-        lowest = (zs[kb] if floor else 0.0) + 0.5 * self.p.layer_height
-        highest = self.H if kr is None else zs[kr] - 0.5 * self.p.layer_height
-        tops = sorted({max(z, lowest) for z, _ in self.bands[1:] if z < min(self.H - 1e-6, highest)})
-        z2, (O2, I2, f2, s2), at = hollow.insert_rows(zs, [Os, Is, fs, swollen], tops)
-        kb2 = int(np.argmin(np.abs(z2 - zs[kb]))) if floor else None
-        kr2 = None if kr is None else int(np.argmin(np.abs(z2 - zs[kr])))
-        bounds = [0] + [at[t] for t in tops] + [len(z2) - 1]
-        fils = [fil for _, fil in self.bands][:len(bounds) - 1]
-        parts = []
-        for fil, a, b in zip(fils, bounds[:-1], bounds[1:]):
-            rows = slice(a, b + 1)
-            verts, faces, _ = hollow.pot(z2[rows], O2[rows], I2[rows], f2[rows],
-                                         floor_row=kb2 if (floor and a == 0) else None,
-                                         roof_row=kr2 - a if (kr2 is not None and b == len(z2) - 1) else None,
-                                         swell=s2[rows], floor_hole=self.floor_hole if a == 0 else None,
-                                         floor_edge=self.floor_edge)
-            parts.append((fil, verts, faces))
+            parts = self.band_parts()
+        elif self.pot_rows is None:
+            parts = self._loft_parts()
+        elif self.colour_parts is not None:
+            parts = [(fil, v, f) for fil, v, f, _ in self.colour_parts]
+        else:
+            zs, Os, Is, fs, kb, kr, swollen = self.pot_rows
+            floor = kb is not None
+            # bands start on top of the floor, and the solid point of a closed top is one with the band below it
+            lowest = (zs[kb] if floor else 0.0) + 0.5 * self.p.layer_height
+            highest = self.H if kr is None else zs[kr] - 0.5 * self.p.layer_height
+            tops = sorted({max(z, lowest) for z, _ in self.bands[1:] if z < min(self.H - 1e-6, highest)})
+            z2, (O2, I2, f2, s2), at = hollow.insert_rows(zs, [Os, Is, fs, swollen], tops)
+            kb2 = int(np.argmin(np.abs(z2 - zs[kb]))) if floor else None
+            kr2 = None if kr is None else int(np.argmin(np.abs(z2 - zs[kr])))
+            bounds = [0] + [at[t] for t in tops] + [len(z2) - 1]
+            fils = [fil for _, fil in self.bands][:len(bounds) - 1]
+            parts = []
+            for fil, a, b in zip(fils, bounds[:-1], bounds[1:]):
+                rows = slice(a, b + 1)
+                verts, faces, _ = hollow.pot(z2[rows], O2[rows], I2[rows], f2[rows],
+                                             floor_row=kb2 if (floor and a == 0) else None,
+                                             roof_row=kr2 - a if (kr2 is not None and b == len(z2) - 1) else None,
+                                             swell=s2[rows], floor_hole=self.floor_hole if a == 0 else None,
+                                             floor_edge=self.floor_edge)
+                parts.append((fil, verts, faces))
+        if self.lid_verts is not None:
+            lid_fil = self.bands[0][1] if self.bands else 1
+            parts.append((lid_fil, self.lid_verts, self.lid_faces))
         return parts
+
+    def bed_position(self):
+        """(x, y, 0) on the printer bed that centres the exported model (vase, and lid if any)."""
+        p = self.p
+        if self.lid_verts is None:
+            return (p.bed_x / 2.0, p.bed_y / 2.0, 0.0)
+        lo, hi = self.shell_verts.min(0), self.shell_verts.max(0)
+        return (p.bed_x / 2.0 - 0.5 * float(lo[0] + hi[0]),
+                p.bed_y / 2.0 - 0.5 * float(lo[1] + hi[1]),
+                0.0)
+
+    def _build_lid(self):
+        """Build the matching lid (slip-fit or screw-on), place it beside the vase on z = 0, and merge it into
+        the displayed and exported meshes and sums."""
+        p = self.p
+        if p.lid == SCREW_LID and self.lid_spec is not None:
+            lv, lf, ll = lid_mod.build_screw_lid(self.lid_spec, p, draft=self.draft)
+        else:
+            if p.lid == SCREW_LID and self.lid_spec is None:
+                self.notes.append("Screw-on threads need a smooth wall, not low-poly facets: made as a slip-fit lid.")
+            if self.pot_rows is not None:
+                _, Os, Is, *_ = self.pot_rows
+                O_top, I_top = Os[-1], Is[-1]
+            else:
+                _, oa, orad = self.rows[-1]
+                _, ia, irad = self.inner_rows[-1]
+                O_top = np.stack([orad * np.cos(oa), orad * np.sin(oa)], axis=-1)
+                I_top = np.stack([irad * np.cos(ia), irad * np.sin(ia)], axis=-1)
+            lv, lf, ll = lid_mod.build_slip_lid(O_top, I_top, self.wall, p, draft=self.draft)
+        lv, self.lid_offset = lid_mod.place_beside(lv, self.shell_verts, gap=10.0)
+        self.lid_verts, self.lid_faces, self.lid_lean = lv, lf, ll
+        if not self.draft:
+            self.closed = bool(self.closed) and edge_check(lf)[0]
+        if (ll >= 0).any():
+            self.worst = max(self.worst, float(ll[ll >= 0].max()))
+
+        # Add lid filament and print time to the sums
+        lid_vol = max(mesh_volume(lv, lf), 0.0)
+        fil_area = math.pi * (p.filament_d / 2.0) ** 2
+        self.grams += lid_vol / 1000.0 * p.density
+        self.metres += lid_vol / fil_area / 1000.0
+        v = min(p.speed, p.max_flow / max(p.line_width * p.layer_height, 1e-6))
+        self.seconds += lid_vol / max(p.line_width * p.layer_height * v, 1e-3)
+
+        # Merge into shell_* (for export_mesh, Section view, contour) and show_* (for 3D view)
+        n_shell = len(self.shell_verts)
+        self.shell_verts = np.concatenate([self.shell_verts, lv], axis=0)
+        self.shell_faces = np.concatenate([self.shell_faces, lf + n_shell], axis=0)
+        self.shell_lean = np.concatenate([self.shell_lean, ll], axis=0)
+        if self.shell_kind is not None:
+            lid_kind = np.where(ll < 0, hollow.CAP, hollow.OUTER)
+            self.shell_kind = np.concatenate([self.shell_kind, lid_kind], axis=0)
+        if self.show_fil is not None:
+            n_show = len(self.show_verts)
+            lid_fil = self.bands[0][1] if self.bands else 1
+            self.show_verts = np.concatenate([self.show_verts, lv], axis=0)
+            self.show_faces = np.concatenate([self.show_faces, lf + n_show], axis=0)
+            self.show_lean = np.concatenate([self.show_lean, ll], axis=0)
+            self.show_fil = np.concatenate([self.show_fil, np.full(len(lv), lid_fil)], axis=0)
+        else:
+            self.show_verts, self.show_faces, self.show_lean = self.shell_verts, self.shell_faces, self.shell_lean
+        self.triangles = len(self.shell_faces)
+        self.size = self.shell_verts.max(0) - self.shell_verts.min(0)
 
     def _loft_parts(self):
         """Low-poly, printed normally: the facets' hollow shell, a part for each band of colour."""
@@ -1565,6 +1662,7 @@ class VaseDesign:
                        f", on a {self.zb:g} mm solid bottom ({self.bottom_layers} layers)"),
             **({"Holes": self._hole_words()} if self.pattern_open else {}),
             **({"Face": self._face_words()} if self._face_words() else {}),
+            **({"Lid": self._lid_words()} if self.lid_verts is not None else {}),
             "Steepest overhang": lean,
             "Filament": f"{self.grams:.0f} g, {self.metres:.1f} m",
             "Print time": f"about {duration(self.seconds)}",
@@ -1606,12 +1704,24 @@ class VaseDesign:
             text += "; pointed tops" + (f" ({self.bridge:.1f} mm bridges at their points)" if self.bridge > 0 else "")
         return text[:1].upper() + text[1:]
 
+    def _lid_words(self) -> str:
+        p = self.p
+        if self.lid_spec is not None:
+            s = self.lid_spec
+            return (f"Screw-on lid, {s['neck_h']:g} mm threaded neck ({s['pitch']:g} mm pitch, "
+                    f"about {s['turns']:.1f} turns), {s['clearance']:g} mm clearance; printed upside down beside the vase")
+        return (f"Slip-fit lid, {p.lid_height:g} mm lip, {p.lid_clearance:g} mm clearance; "
+                "printed upside down beside the vase")
+
     def contour(self, zc: float):
         """Where the wall crosses height zc: line segments (K, 2, 3), for the print animation."""
         if not hasattr(self, "_tri"):
-            if self.holes_open or self.floor_hole is not None:    # the pot's wall: each piece between holes a loop
-                keep = np.isin(self.shell_kind, (hollow.OUTER, hollow.INNER, hollow.SIDE, hollow.TIP))
-                tri = self.shell_verts[self.shell_faces[keep]]
+            if self.holes_open or self.floor_hole is not None or self.lid_verts is not None:
+                if self.shell_kind is not None:
+                    keep = np.isin(self.shell_kind, (hollow.OUTER, hollow.INNER, hollow.SIDE, hollow.TIP))
+                    tri = self.shell_verts[self.shell_faces[keep]]
+                else:
+                    tri = self.shell_verts[self.shell_faces]
             else:
                 tri = self.verts[self.faces[:self.side]]
             self._tri = tri

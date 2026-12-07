@@ -9,7 +9,7 @@ from html import escape
 from . import __version__
 from .expr import FUNCTION_HELP, VARIABLES
 from .geometry import duration
-from .params import REAL_VASE
+from .params import NO_LID, REAL_VASE, SCREW_LID
 
 APP_NAME = "Vaseinator"
 
@@ -119,6 +119,10 @@ def print_steps(d, path: str, parts: int, where: str = "your slicer") -> str:
     if p.box:
         edge += ("<li>It prints <b>upside down</b>, just as it is in the file: the hole for the tissues on the bed, "
                  "the open end at the top. When it is done, turn it over and put it on the box of tissues.</li>")
+    if p.lid != NO_LID and getattr(d, "lid_verts", None) is not None:
+        how = "screw it onto the threaded neck" if p.lid == SCREW_LID and d.lid_spec is not None else "set it on the vase"
+        edge += (f"<li>The matching lid prints <b>upside down</b> beside the vase, with no supports. "
+                 f"When it is done, turn it over and {how}.</li>")
     return (f"<p>Saved <b>{os.path.basename(path)}</b><br>in {os.path.dirname(path)}</p>"
             f"<ol><li>Open it in {where} (the button below, or File ▸ Import).</li>"
             f"<li>In the print settings: {settings}.</li>"
