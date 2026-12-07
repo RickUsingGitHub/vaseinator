@@ -355,8 +355,8 @@ function lidIcon(kind) {
       `<rect x="16" y="15" width="20" height="5" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>`;
   } else if (kind === C.constants.SCREW_LID) {
     extra = `<rect x="17" y="17" width="18" height="8" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>` +
-      `<line x1="16" y1="19.5" x2="36" y2="18.3" stroke="${INK}" stroke-width="1.4"/>` +
-      `<line x1="16" y1="22" x2="36" y2="20.8" stroke="${INK}" stroke-width="1.4"/>` +
+      `<line x1="16" y1="19.5" x2="36" y2="18.3" stroke="${DEEP}" stroke-width="1.4"/>` +
+      `<line x1="16" y1="22" x2="36" y2="20.8" stroke="${DEEP}" stroke-width="1.4"/>` +
       `<rect x="11" y="6" width="30" height="8" rx="2" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>`;
   }
   return svg(`<rect x="12" y="24" width="28" height="24" rx="5" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>${extra}`);
