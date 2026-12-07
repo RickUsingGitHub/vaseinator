@@ -100,8 +100,8 @@ function status(text) {
 }
 
 function needsNormal(p) {
-  // holes, a face, an open bottom or a wall part way round: spiral vase mode prints one closed line a layer
-  return p.holes !== 0 || p.open_bottom || p.around < 360 || p.eyes !== 0 || p.mouth !== 0 || p.straps || p.box;
+  // holes, a face, a lid, an open bottom or a wall part way round: spiral vase mode prints one closed line a layer
+  return p.holes !== 0 || p.open_bottom || p.around < 360 || p.eyes !== 0 || p.mouth !== 0 || p.straps || p.box || (p.lid || 0) !== 0;
 }
 
 function change(updates) { return enqueue(() => changeNow(updates)); }
@@ -348,6 +348,20 @@ function tissueIcon(kind) {
     `<rect x="3" y="12" width="46" height="28" rx="5" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5" mask="url(#t${kind})"/>`);
 }
 
+function lidIcon(kind) {
+  let extra = "";
+  if (kind === C.constants.SLIP_LID) {
+    extra = `<rect x="10" y="9" width="32" height="6" rx="2" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>` +
+      `<rect x="16" y="15" width="20" height="5" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>`;
+  } else if (kind === C.constants.SCREW_LID) {
+    extra = `<rect x="17" y="17" width="18" height="8" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>` +
+      `<line x1="16" y1="19.5" x2="36" y2="18.3" stroke="${INK}" stroke-width="1.4"/>` +
+      `<line x1="16" y1="22" x2="36" y2="20.8" stroke="${INK}" stroke-width="1.4"/>` +
+      `<rect x="11" y="6" width="30" height="8" rx="2" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>`;
+  }
+  return svg(`<rect x="12" y="24" width="28" height="24" rx="5" fill="${ACCENT}" stroke="${EDGE}" stroke-width="1.5"/>${extra}`);
+}
+
 function swatch(colours) {
   const n = colours.length;
   const id = "s" + colours.join("").replace(/#/g, "");
@@ -415,6 +429,9 @@ function refreshSimple() {
   $("side").hidden = p.worn || p.box;
   for (const id of ["abovetitle", "above", "drawown", "twisttitle", "twistrow"]) $(id).hidden = p.box;
   $("boxrow").hidden = !p.box;
+  $("lidtitle").hidden = p.box || p.worn;
+  $("lid").hidden = p.box || p.worn;
+  lightTile($("lid"), C.lid_options.findIndex((o) => o.value === p.lid));
   for (const input of document.querySelectorAll("#boxrow input")) setNumber(input, Math.round(p[input.dataset.key]) / 10);
   lightTile($("tissue"), C.tissue_holes.findIndex((t) => t.value === p.tissue_hole));
   lightTile($("above"), C.shapes.findIndex(({ settings: s }) =>
@@ -442,6 +459,8 @@ function buildSimple() {
     }));
   tiles($("pattern"), C.patterns.map((s) => ({ label: s.name, icon: patternIcon(s.name) })),
     (k) => change({ ...C.no_pattern, ...C.patterns[k].settings }));
+  tiles($("lid"), C.lid_options.map((o) => ({ label: o.name, icon: lidIcon(o.value) })),
+    (k) => commit("lid", C.lid_options[k].value));
   const colourItems = C.colours.map((c) => ({ label: c.name, icon: swatch([c.colour]) }))
     .concat(C.many_colours.map((m) => ({ label: `${m.name} of colour (${m.palette})`, icon: swatch(m.colours.slice(0, 3)) })));
   tiles($("colour"), colourItems, (k) => {

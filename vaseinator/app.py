@@ -1542,16 +1542,26 @@ class MainWindow(QMainWindow):
             f"{os.path.dirname(path)} — {how}", 12000)
 
     def band_parts(self, d):
-        """The vase for write_3mf: a part per colour band, set to its filament."""
+        """The vase for write_3mf: a part per colour band, set to its filament (plus the lid, if any)."""
         colors = d.p.colors()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             parts = d.export_parts()
         finally:
             QApplication.restoreOverrideCursor()
-        many = len(parts) > 1
-        return [(f"{self._safe_name()} band {k + 1}" if many else self._safe_name(), verts, faces, fil, colors[fil])
-                for k, (fil, verts, faces) in enumerate(parts)]
+        has_lid = d.lid_verts is not None
+        vase_n = len(parts) - (1 if has_lid else 0)
+        base = self._safe_name()
+        named = []
+        for k, (fil, verts, faces) in enumerate(parts):
+            if has_lid and k == len(parts) - 1:
+                nm = f"{base} lid"
+            elif vase_n > 1:
+                nm = f"{base} band {k + 1}"
+            else:
+                nm = base
+            named.append((nm, verts, faces, fil, colors[fil]))
+        return named
 
     def export_3mf(self):
         """The vase for the slicer: one solid for a real spiral vase, a part per colour band for a fake one."""
@@ -1568,7 +1578,7 @@ class MainWindow(QMainWindow):
             path += ".3mf"
         parts = self.band_parts(d)
         try:
-            write_3mf(path, base, parts, (p.bed_x / 2.0, p.bed_y / 2.0, 0.0))
+            write_3mf(path, base, parts, d.bed_position())
         except OSError as exc:
             QMessageBox.critical(self, "Export failed", str(exc))
             return
@@ -1600,7 +1610,7 @@ class MainWindow(QMainWindow):
             path += ".3mf"
         parts = self.band_parts(d)
         try:
-            write_3mf(path, base, parts, (d.p.bed_x / 2.0, d.p.bed_y / 2.0, 0.0))
+            write_3mf(path, base, parts, d.bed_position())
         except OSError as exc:
             QMessageBox.critical(self, "Couldn't save it", str(exc))
             return

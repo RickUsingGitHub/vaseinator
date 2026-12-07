@@ -6,8 +6,8 @@ picture a vase is, so that one can be lit.
 
 from __future__ import annotations
 
-from .params import (BANDS, CIRCLE, DRAWN, ELLIPSE, FAKE_VASE, FLOWER, GEAR, NO_HOLES, PEBBLE, POLYGON, ROUND, STAR,
-                     STRIPES, TISSUE_OVAL, TISSUE_ROUND, TISSUE_SLOT, VORONOI)
+from .params import (BANDS, CIRCLE, DRAWN, ELLIPSE, FAKE_VASE, FLOWER, GEAR, NO_HOLES, NO_LID, PEBBLE, POLYGON, ROUND,
+                     SCREW_LID, SLIP_LID, STAR, STRIPES, TISSUE_OVAL, TISSUE_ROUND, TISSUE_SLOT, VORONOI)
 
 # the shape from above: (name, the settings it sets)
 SHAPES_FROM_ABOVE = [
@@ -40,6 +40,9 @@ PATTERNS = [
 
 # a tissue box cover's hole for the tissues: (name, its tissue_hole)
 TISSUE_HOLES = [("Slot", TISSUE_SLOT), ("Oval", TISSUE_OVAL), ("Round", TISSUE_ROUND)]
+
+# matching lid choices for Simple mode: (name, its lid value)
+LID_OPTIONS = [("No lid", NO_LID), ("Slip-fit", SLIP_LID), ("Screw-on", SCREW_LID)]
 
 COLOURS = [("White", "#F5F5F5"), ("Black", "#1A1A1A"), ("Grey", "#8D99AE"), ("Red", "#D62828"),
            ("Orange", "#F77F00"), ("Yellow", "#FCBF49"), ("Green", "#2A9D8F"), ("Lime", "#80B918"),
