@@ -42,7 +42,7 @@ LID_CHOICES = [(NO_LID, "None"), (SLIP_LID, "Slip-fit"), (SCREW_LID, "Screw-on")
 BOX_SETS = {"height", "widest", "profile", "silhouette", "morph", "morph_swings", "morph_curve", "twist", "twist_style",
             "swings", "twist_curve", "lattice", "facets", "facets_around", "facets_up", "facet_rough", "facet_seed",
             "open_bottom", "closed_top", "around", "worn", "head", "eyes", "nose", "mouth", "straps",
-            "lid", "lid_height", "lid_thickness", "lid_clearance", "lid_thread_pitch", "lid_grip"}
+            "lid", "lid_height", "lid_thickness", "lid_clearance", "lid_thread_pitch", "lid_grip", "lid_seamless"}
 
 
 def _shape(k: int) -> tuple:
@@ -187,8 +187,14 @@ SPEC = [
          "Produce a matching lid beside the vase, printed upside down so it needs no supports.\n"
          "Slip-fit: matches any cross-section shape, with an inner lip that seats into the rim.\n"
          "Screw-on: adds a circular threaded neck to the vase and a matching internally threaded lid."),
+        ("lid_seamless", "Continue vase pattern", "bool", None, None, None, "",
+         "The lid's outside is the top of the vase itself - its shape, twist, pattern and colour - so with\n"
+         "the lid on it looks like one piece. The vase's height is then its height with the lid on: the top\n"
+         "band becomes the lid, and the vase steps in under it to a neck the lid goes over.\n"
+         "Slip-fit: a key on the neck lines the lid up. Screw-on: done up, the patterns line up.\n"
+         "Off: a plain lid that sits on the top of the vase."),
         ("lid_height", "Lid lip / thread height", "float", 4.0, 60.0, 1.0, " mm",
-         "Slip-fit: how far the inner lip reaches into the vase.\n"
+         "Slip-fit: how far the inner lip reaches into the vase (carrying the vase on: how tall its skirt is).\n"
          "Screw-on: height of the threaded neck and lid skirt."),
         ("lid_thickness", "Lid top thickness", "float", 1.2, 20.0, 0.2, " mm",
          "Thickness of the lid's flat top cap."),
@@ -199,7 +205,7 @@ SPEC = [
          "Distance between neighbouring threads. Coarser pitch (3–4 mm) prints cleanly and\n"
          "screws on in fewer turns without supports."),
         ("lid_grip", "Grip ribs", "bool", None, None, None, "",
-         "Subtle vertical ribs round the outside of a screw-on lid for an easy grip."),
+         "Subtle vertical ribs round the outside of a plain screw-on lid for an easy grip."),
     ]),
     ("Masks and helmets", [
         ("worn", "For a head", "bool", None, None, None, "",
@@ -443,10 +449,12 @@ def wanted(p, key) -> bool:
         show = p.mouth == GRILLE_MOUTH
     elif key == "strap_up":
         show = p.straps
-    elif key in ("lid_height", "lid_thickness", "lid_clearance"):
+    elif key in ("lid_height", "lid_thickness", "lid_clearance", "lid_seamless"):
         show = p.lid != NO_LID
-    elif key in ("lid_thread_pitch", "lid_grip"):
+    elif key == "lid_thread_pitch":
         show = p.lid == SCREW_LID
+    elif key == "lid_grip":
+        show = p.lid == SCREW_LID and not p.lid_seamless
     return show
 
 

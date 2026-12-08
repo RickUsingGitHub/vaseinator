@@ -121,6 +121,9 @@ def print_steps(d, path: str, parts: int, where: str = "your slicer") -> str:
                  "the open end at the top. When it is done, turn it over and put it on the box of tissues.</li>")
     if p.lid != NO_LID and getattr(d, "lid_verts", None) is not None:
         how = "screw it onto the threaded neck" if p.lid == SCREW_LID and d.lid_spec is not None else "set it on the vase"
+        if getattr(d, "seam_spec", None) is not None:
+            how += (" until it is done up - its pattern carries the vase on" if p.lid == SCREW_LID else
+                    ", the slot inside it over the key on the neck - its pattern carries the vase on")
         edge += (f"<li>The matching lid prints <b>upside down</b> beside the vase, with no supports. "
                  f"When it is done, turn it over and {how}.</li>")
     return (f"<p>Saved <b>{os.path.basename(path)}</b><br>in {os.path.dirname(path)}</p>"

@@ -381,6 +381,9 @@ class VaseDesign:
         self.lid_spec = None
         self.lid_offset = 0.0
         self.neck_h = 0.0
+        self.seam_spec = None                     # a seamless lid: its sizes, and the band of wall it takes
+        self.lid_band = None
+        self.neck_from = 0.0                      # the lid's neck on the vase starts here (mm up)
         self.bridge = 0.0
         self.holes_open = False
         self.pattern_open = False
@@ -786,8 +789,14 @@ class VaseDesign:
             self.floor_hole = self._tissue_hole(Is[kb])
             self.floor_edge = tissue_edge(zb, p.max_overhang)
         kn = None
-        if p.lid == SCREW_LID and kr is None:
+        seam = None
+        if p.lid != NO_LID and p.lid_seamless and kr is None:
+            seam = self._seamless_rows(zs, Os, Is, fs, b, V, kb)
+        if seam is not None:
+            zs, Os, Is, fs, b, V, kn = seam
+        elif p.lid == SCREW_LID and kr is None:
             self.lid_spec = lid_mod.screw_spec(Os[-1], Is[-1], self.wall, p)
+            self.neck_from = float(zs[-1]) - 1e-6
             z_add, O_add, I_add = lid_mod.neck_rows(float(zs[-1]), Os[-1], Is[-1], self.lid_spec, draft=self.draft)
             kn = len(zs) - 1
             self.neck_h = float(z_add[-1] - zs[-1])
@@ -811,8 +820,8 @@ class VaseDesign:
             if V is not None:
                 per_mm = float(np.median(_colour_rate(zs, Os, V))) or 1.0
                 extra = [V / per_mm, 0.1 * np.sin(TAU * V), 0.1 * np.cos(TAU * V)]
-            zs, Os, Is, fs, b, rk, *more = hollow.simplify(zs, Os, Is, fs, b,
-                                                           [k for k in (kb, kr, kn) if k is not None], extra=extra)
+            keep = [k for k in (kb, kr) if k is not None] + ([] if kn is None else list(np.atleast_1d(kn)))
+            zs, Os, Is, fs, b, rk, *more = hollow.simplify(zs, Os, Is, fs, b, sorted(set(keep)), extra=extra)
             V = more[0][0] * per_mm if more else None
             kb = None if kb is None else int(np.searchsorted(rk, kb))
             kr = None if kr is None else int(np.searchsorted(rk, kr))
@@ -820,6 +829,7 @@ class VaseDesign:
                                          floor_hole=self.floor_hole, floor_edge=self.floor_edge)
         kinds, self.bridge, side_worst = hollow.bridges(verts, faces, kinds, p.max_overhang,
                                                         longest=max(8.0, self.bridge_allowed + 1.0))
+        kinds = self._seam_kinds(verts, faces, kinds)
         self.pot_rows = (zs, Os, Is, fs, kb, kr, np.zeros_like(fs) if b is None else b)
         if V is not None:
             self.colour_parts = self._colour_parts(V)
@@ -841,15 +851,19 @@ class VaseDesign:
             for k, v, fc, kd in self.colour_parts:
                 vs.append(v)
                 fs_.append(fc + n)
-                ks.append(kd)
+                ks.append(self._seam_kinds(v, fc, kd))
                 fil.append(np.full(len(v), k))
                 n += len(v)
             self.show_verts, self.show_faces = np.concatenate(vs), np.concatenate(fs_)
             self.show_lean = self._lean(self.show_verts, self.show_faces, np.concatenate(ks))
             self.show_fil = np.concatenate(fil)
         self.worst = max(self.worst, side_worst)
-        if self.lid_spec is not None and (self.shell_lean >= 0).any():
-            self.worst = max(self.worst, float(self.shell_lean[self.shell_lean >= 0].max()))
+        if (self.lid_spec is not None or self.seam_spec is not None) and (self.shell_lean >= 0).any():
+            # the neck, and the thickening under a seamless lid's step: built here, so checked here
+            low = self.shell_verts[self.shell_faces][:, :, 2].min(axis=1) >= self.neck_from
+            mine = self.shell_lean[low]
+            if (mine >= 0).any():
+                self.worst = max(self.worst, float(mine[mine >= 0].max()))
         if self.normal:                               # what is exported, and what the panel counts
             self.triangles = len(faces)
             self.size = verts.max(0) - verts.min(0)
@@ -1056,7 +1070,7 @@ class VaseDesign:
             floor = kb is not None
             # bands start on top of the floor, and the solid point of a closed top is one with the band below it
             lowest = (zs[kb] if floor else 0.0) + 0.5 * self.p.layer_height
-            highest = self.H if kr is None else zs[kr] - 0.5 * self.p.layer_height
+            highest = zs[-1] if kr is None else zs[kr] - 0.5 * self.p.layer_height
             tops = sorted({max(z, lowest) for z, _ in self.bands[1:] if z < min(self.H - 1e-6, highest)})
             z2, (O2, I2, f2, s2), at = hollow.insert_rows(zs, [Os, Is, fs, swollen], tops)
             kb2 = int(np.argmin(np.abs(z2 - zs[kb]))) if floor else None
@@ -1073,8 +1087,7 @@ class VaseDesign:
                                              floor_edge=self.floor_edge)
                 parts.append((fil, verts, faces))
         if self.lid_verts is not None:
-            lid_fil = self.bands[0][1] if self.bands else 1
-            parts.append((lid_fil, self.lid_verts, self.lid_faces))
+            parts.append((self._lid_fil(), self.lid_verts, self.lid_faces))
         return parts
 
     def bed_position(self):
@@ -1091,9 +1104,14 @@ class VaseDesign:
         """Build the matching lid (slip-fit or screw-on), place it beside the vase on z = 0, and merge it into
         the displayed and exported meshes and sums."""
         p = self.p
-        if p.lid == SCREW_LID and self.lid_spec is not None:
+        if self.seam_spec is not None:
+            lv, lf, ll = lid_mod.build_seamless_lid(*self.lid_band, self.seam_spec, draft=self.draft)
+        elif p.lid == SCREW_LID and self.lid_spec is not None:
             lv, lf, ll = lid_mod.build_screw_lid(self.lid_spec, p, draft=self.draft)
         else:
+            if p.lid_seamless and self.pot_rows is None:
+                self.notes.append("A lid that carries the vase on needs a smooth wall, not low-poly facets: "
+                                  "it is made plain.")
             if p.lid == SCREW_LID and self.lid_spec is None:
                 self.notes.append("Screw-on threads need a smooth wall, not low-poly facets: made as a slip-fit lid.")
             if self.pot_rows is not None:
@@ -1130,15 +1148,103 @@ class VaseDesign:
             self.shell_kind = np.concatenate([self.shell_kind, lid_kind], axis=0)
         if self.show_fil is not None:
             n_show = len(self.show_verts)
-            lid_fil = self.bands[0][1] if self.bands else 1
+            lid_fil = self._lid_fil()
             self.show_verts = np.concatenate([self.show_verts, lv], axis=0)
             self.show_faces = np.concatenate([self.show_faces, lf + n_show], axis=0)
             self.show_lean = np.concatenate([self.show_lean, ll], axis=0)
             self.show_fil = np.concatenate([self.show_fil, np.full(len(lv), lid_fil)], axis=0)
         else:
             self.show_verts, self.show_faces, self.show_lean = self.shell_verts, self.shell_faces, self.shell_lean
+            if self.seam_spec is not None and not self.gradient and len(self.bands) > 1 and self._lid_fil() != self.bands[0][1]:
+                # bands of colour: the 3D view colours by height, but the lid prints in its own band's colour
+                starts = np.array([z for z, _ in self.bands])
+                fils = np.array([f for _, f in self.bands])
+                body = fils[np.clip(np.searchsorted(starts, self.shell_verts[:n_shell, 2], side="right") - 1,
+                                    0, len(fils) - 1)]
+                self.show_fil = np.concatenate([body, np.full(len(lv), self._lid_fil())])
         self.triangles = len(self.shell_faces)
         self.size = self.shell_verts.max(0) - self.shell_verts.min(0)
+
+    def _lid_fil(self) -> int:
+        """The filament the lid prints in: a seamless lid, that of the band of colour it carries on; else the
+        first band's."""
+        if not self.bands:
+            return 1
+        if self.seam_spec is None:
+            return self.bands[0][1]
+        z_probe = min(self.seam_spec["z_cut"] + 0.5 * self.p.layer_height, self.seam_spec["H"])
+        return [f for z, f in self.bands if z <= z_probe + 1e-9][-1]
+
+    def _seam_kinds(self, verts, faces, kinds):
+        """A seamless lid's step from the wall to the neck faces up, printed like a rim: counted as one, not
+        as a wall leaning over."""
+        if self.seam_spec is None or kinds is None or not len(faces):
+            return kinds
+        z_cut = self.seam_spec["z_cut"]
+        fz = verts[faces][:, :, 2]
+        step = ((fz >= z_cut - 1e-6) & (fz <= z_cut + lid_mod.SEAM_STEP + 1e-6)).all(axis=1)
+        up = face_normals(verts, faces)[:, 2] > 0.5
+        kinds = np.asarray(kinds).copy()
+        kinds[step & up & (kinds == hollow.OUTER)] = hollow.CAP
+        return kinds
+
+    def _seamless_rows(self, zs, Os, Is, fs, b, V, kb):
+        """A seamless lid: the top band of the wall is cut off to be the lid's outside, and the wall steps in
+        to a neck for the lid to go over - its inside sloping in below the step so nothing overhangs. Returns
+        the vase's rows (zs, Os, Is, fs, b, V) and the rows to keep, or None (and a note) if there is no room."""
+        p = self.p
+        H = float(zs[-1])
+        lh = p.layer_height
+        z_cut = round((H - p.lid_thickness - p.lid_height) / lh) * lh   # on a layer, so the rim and step meet
+        zb = float(zs[kb]) if kb is not None else 0.0
+        fallback = " - the lid is made plain instead."
+        if z_cut < zb + 4.0:
+            self.notes.append("The vase is too short for a lid that carries it on" + fallback)
+            return None
+        n_extra = (b is not None) + (V is not None)
+        rows = [Os, Is, fs] + ([b] if b is not None else []) + ([V] if V is not None else [])
+        zs, rows, at = hollow.insert_rows(zs, rows, [z_cut])
+        k = at[z_cut]
+        spec, why = lid_mod.seamless_spec(zs[k:], rows[0][k:], rows[1][k], self.wall, p, H, z_cut)
+        if spec is None:
+            self.notes.append(f"The lid can't carry the vase on: {why}" + fallback)
+            return None
+        rows = [np.array(r, copy=True) for r in rows]
+        Os, Is, fs = rows[:3]
+        # under the step the inside closes in to the neck's inside, no steeper than a thread's flank, so nothing
+        # overhangs: each point no further out than a cone spreading down from the neck's inside
+        slope = 0.8 * spec["max_tan"]
+        k_lo = k
+        for j in range(k, (kb if kb is not None else -1), -1):
+            r_i = np.hypot(Is[j, :, 0], Is[j, :, 1])
+            cone = spec["r_in"] + (z_cut - zs[j]) * slope
+            if j < k and (cone >= r_i).all():
+                break
+            Is[j] = Is[j] * (np.minimum(r_i, cone) / np.maximum(r_i, 1e-9))[:, None]
+            k_lo = j
+        if kb is not None and k_lo <= kb + 1:
+            self.notes.append("The vase is too short for a lid that carries it on" + fallback)
+            return None
+        Is[k] = spec["Cin"]
+        fs[zs >= zs[k_lo] - 2.0] = np.minimum(fs[zs >= zs[k_lo] - 2.0], -1.0)  # no holes in the thick part
+        k_ch = k_lo
+        self.neck_from = float(zs[k_lo]) - 1e-6
+        self.lid_band = (zs[k:].copy(), Os[k:].copy())
+        z_n, O_n, I_n = lid_mod.seam_neck_rows(spec, draft=self.draft)
+        n, N = len(z_n), Os.shape[1]
+        out = [np.concatenate([zs[:k + 1], z_n]), np.concatenate([Os[:k + 1], O_n]),
+               np.concatenate([Is[:k + 1], I_n]), np.concatenate([fs[:k + 1], np.full((n, N), -1.0)])]
+        more = rows[3:]
+        b2 = np.concatenate([more[0][:k + 1], np.zeros((n, N))]) if b is not None else None
+        V2 = None
+        if V is not None:
+            Vr = more[-1]
+            V2 = np.concatenate([Vr[:k + 1], np.broadcast_to(Vr[k:k + 1], (n, N))])
+        assert len(more) == n_extra
+        self.seam_spec = spec
+        if spec["kind"] == SCREW_LID:
+            self.lid_spec = spec
+        return (*out, b2, V2, [k_ch, k, k + 1])
 
     def _loft_parts(self):
         """Low-poly, printed normally: the facets' hollow shell, a part for each band of colour."""
@@ -1706,10 +1812,19 @@ class VaseDesign:
 
     def _lid_words(self) -> str:
         p = self.p
+        seam = ""
+        if self.seam_spec is not None:
+            s = self.seam_spec
+            seam = (f"; it carries the vase on - its outside is the top {s['H'] - s['z_cut']:.1f} mm of the vase, "
+                    f"pattern and all, so on, it looks like one piece")
+            if s["kind"] != SCREW_LID:
+                return (f"Slip-fit lid over a {s['neck_h']:.1f} mm collar, {s['clearance']:g} mm clearance, with a key "
+                        f"that lines it up{seam}; printed upside down beside the vase")
         if self.lid_spec is not None:
             s = self.lid_spec
-            return (f"Screw-on lid, {s['neck_h']:g} mm threaded neck ({s['pitch']:g} mm pitch, "
-                    f"about {s['turns']:.1f} turns), {s['clearance']:g} mm clearance; printed upside down beside the vase")
+            return (f"Screw-on lid, {s['neck_h']:.1f} mm threaded neck ({s['pitch']:g} mm pitch, "
+                    f"about {s['turns']:.1f} turns), {s['clearance']:g} mm clearance{seam}"
+                    + ("; done up, the patterns line up" if seam else "") + "; printed upside down beside the vase")
         return (f"Slip-fit lid, {p.lid_height:g} mm lip, {p.lid_clearance:g} mm clearance; "
                 "printed upside down beside the vase")
 

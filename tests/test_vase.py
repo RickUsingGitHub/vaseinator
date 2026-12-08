@@ -832,12 +832,12 @@ def test_surprises_respect_the_printer():
 def test_matching_slip_fit_lids():
     # Works across circular, polygonal, flower, drawn, and low-poly vases
     cases = [
-        ("circle", plain(height=90.0, lid=SLIP_LID, lid_height=10.0, lid_clearance=0.35)),
+        ("circle", plain(height=90.0, lid=SLIP_LID, lid_seamless=False, lid_height=10.0, lid_clearance=0.35)),
         ("flower", VaseParams(height=100.0, shape1=FLOWER, count1=6, depth1=0.18, twist=45.0,
-                              lid=SLIP_LID, lid_height=12.0, lid_clearance=0.4)),
-        ("hexagon", plain(height=90.0, shape1=POLYGON, count1=6, sharp1=0.2, lid=SLIP_LID)),
-        ("drawn", VaseParams(height=90.0, shape1=DRAWN, repeat1=3, lid=SLIP_LID, lid_height=10.0)),
-        ("lowpoly", plain(height=90.0, facets=True, facets_around=12, facets_up=6, lid=SLIP_LID)),
+                              lid=SLIP_LID, lid_seamless=False, lid_height=12.0, lid_clearance=0.4)),
+        ("hexagon", plain(height=90.0, shape1=POLYGON, count1=6, sharp1=0.2, lid=SLIP_LID, lid_seamless=False)),
+        ("drawn", VaseParams(height=90.0, shape1=DRAWN, repeat1=3, lid=SLIP_LID, lid_seamless=False, lid_height=10.0)),
+        ("lowpoly", plain(height=90.0, facets=True, facets_around=12, facets_up=6, lid=SLIP_LID, lid_seamless=False)),
     ]
     for label, p in cases:
         d = VaseDesign(p)
@@ -857,7 +857,7 @@ def test_matching_slip_fit_lids():
         assert "Lid" in d.info() and "Slip-fit" in d.info()["Lid"], label
 
     # Multi-colour bands + slip-fit lid exports as vase bands + lid part in 3MF, and watertight STL
-    p = plain(height=90.0, colour_style=BANDS, band_count=2, colours_used=2, lid=SLIP_LID)
+    p = plain(height=90.0, colour_style=BANDS, band_count=2, colours_used=2, lid=SLIP_LID, lid_seamless=False)
     d = VaseDesign(p)
     parts = d.export_parts()
     assert len(parts) == 3, len(parts)
@@ -881,12 +881,12 @@ def test_matching_slip_fit_lids():
 def test_matching_screw_on_lids():
     # Works on circular, flower, polygon, and drawn vases, and respects tight overhang limits
     cases = [
-        ("circle", plain(height=90.0, lid=SCREW_LID, lid_height=12.0, lid_clearance=0.35, lid_thread_pitch=3.2)),
+        ("circle", plain(height=90.0, lid=SCREW_LID, lid_seamless=False, lid_height=12.0, lid_clearance=0.35, lid_thread_pitch=3.2)),
         ("flower", VaseParams(height=100.0, shape1=FLOWER, count1=7, depth1=0.15, twist=60.0,
-                              lid=SCREW_LID, lid_height=12.0, lid_clearance=0.35, lid_thread_pitch=3.2)),
-        ("tight_overhang", plain(height=90.0, max_overhang=35.0, lid=SCREW_LID, lid_height=12.0,
+                              lid=SCREW_LID, lid_seamless=False, lid_height=12.0, lid_clearance=0.35, lid_thread_pitch=3.2)),
+        ("tight_overhang", plain(height=90.0, max_overhang=35.0, lid=SCREW_LID, lid_seamless=False, lid_height=12.0,
                                  lid_clearance=0.35, lid_thread_pitch=3.6, lid_grip=False)),
-        ("drawn", VaseParams(height=90.0, shape1=DRAWN, repeat1=5, lid=SCREW_LID, lid_height=10.0)),
+        ("drawn", VaseParams(height=90.0, shape1=DRAWN, repeat1=5, lid=SCREW_LID, lid_seamless=False, lid_height=10.0)),
     ]
     for label, p in cases:
         d = VaseDesign(p)
@@ -921,11 +921,15 @@ def test_matching_screw_on_lids():
     # Settings rules: turning on lid clears closed_top and switches REAL_VASE to FAKE_VASE
     p = VaseParams(vase_mode=REAL_VASE, closed_top=True)
     touched, msg = change(p, "lid", SCREW_LID)
-    assert p.lid == SCREW_LID and not p.closed_top and p.vase_mode == FAKE_VASE
+    assert p.lid == SCREW_LID and p.lid_seamless and not p.closed_top and p.vase_mode == FAKE_VASE
     assert "closed_top" in touched and "vase_mode" in touched and msg
-    assert wanted(p, "lid_height") and wanted(p, "lid_thread_pitch") and wanted(p, "lid_grip")
+    assert (wanted(p, "lid_height") and wanted(p, "lid_seamless")
+            and wanted(p, "lid_thread_pitch") and not wanted(p, "lid_grip"))
+    change(p, "lid_seamless", False)
+    assert wanted(p, "lid_grip")
     change(p, "lid", SLIP_LID)
-    assert wanted(p, "lid_height") and not wanted(p, "lid_thread_pitch") and not wanted(p, "lid_grip")
+    assert (wanted(p, "lid_height") and wanted(p, "lid_seamless")
+            and not wanted(p, "lid_thread_pitch") and not wanted(p, "lid_grip"))
 
     # Web bridge parity: start, apply, build, export_3mf, export_stl
     from web import bridge
@@ -940,6 +944,94 @@ def test_matching_screw_on_lids():
     assert len(data_3mf) > 1000 and "screw it onto the threaded neck" in steps
     data_stl = bridge.export_stl(json.dumps(res["params"]))
     assert len(data_stl) > 1000
+
+
+def test_seamless_lids_carry_the_vase_on():
+    from vaseinator import lid as lid_mod
+
+    def back_on(d):
+        """The lid's points where they are with the lid on the vase."""
+        s = d.seam_spec
+        v = d.lid_verts.copy()
+        v[:, 0] -= d.lid_offset
+        v[:, 1] = -v[:, 1]
+        v[:, 2] = s["H"] - v[:, 2]
+        return v
+
+    cases = [
+        ("ribbed screw", plain(height=100.0, rib_count=24, rib_depth=1.2, lid=SCREW_LID)),
+        ("twisted flower screw", VaseParams(height=110.0, shape1=FLOWER, count1=7, depth1=0.15, twist=90.0,
+                                            lid=SCREW_LID)),
+        ("bumpy slip", plain(height=100.0, bump_around=12, bump_up=8, bump_depth=1.5, lid=SLIP_LID)),
+        ("hexagon slip", plain(height=90.0, shape1=POLYGON, count1=6, sharp1=0.2, lid=SLIP_LID)),
+        ("tight overhang screw", plain(height=90.0, max_overhang=35.0, rib_count=18, lid=SCREW_LID)),
+        ("bands slip", plain(height=90.0, colour_style=BANDS, band_count=3, colours_used=3, lid=SLIP_LID)),
+        ("drawn star slip", VaseParams(height=90.0, shape1=DRAWN,
+                                       drawn1=[[0.85, -0.35, False], [1.0, 0.0, False], [0.85, 0.35, False]],
+                                       repeat1=4, lid=SLIP_LID)),
+    ]
+    for label, p in cases:
+        assert p.lid_seamless, label                       # the lid carries the vase on unless asked not to
+        d = VaseDesign(p)
+        s = d.seam_spec
+        assert not d.errors and s is not None, (label, d.errors, d.notes)
+        assert d.closed and edge_check(d.lid_faces)[0] and edge_check(d.shell_faces)[0], label
+        assert mesh_volume(d.lid_verts, d.lid_faces) > 0, label
+        assert d.worst <= p.max_overhang + TOLERANCE, (label, d.worst)
+        assert abs(d.lid_verts[:, 2].min()) < 1e-6, label                       # on its top, on the bed
+        assert abs(d.H - p.height) < 1e-6, label                                # the height is with the lid on
+        body = d.shell_verts[:len(d.shell_verts) - len(d.lid_verts)]
+        assert body[:, 2].max() < s["H"] - p.lid_thickness, label               # the neck stays under the lid
+        assert abs(s["z_cut"] / p.layer_height - round(s["z_cut"] / p.layer_height)) < 1e-6, label
+        # put back on, the lid's outside is the vase's own surface, pattern and all, right down to the step
+        v = back_on(d)
+        z_lo, z_hi = s["z_cut"], s["H"]
+        outside = v[(v[:, 2] >= z_lo - 1e-6) & (v[:, 2] <= z_hi + 1e-6)]
+        r = np.hypot(outside[:, 0], outside[:, 1])
+        on_wall = r > s["r_band"] - 1e-6                                       # not the skirt inside
+        if not d.free:
+            ang = np.mod(np.arctan2(outside[:, 1], outside[:, 0]), 2 * math.pi)
+            j = np.clip(np.round(ang[on_wall] / d.dth).astype(int) % d.N, 0, d.N - 1)
+            fz = outside[on_wall, 2] / d.dz
+            k0 = np.clip(np.floor(fz).astype(int), 0, d.M - 1)
+            t = fz - k0
+            want = d.R[k0, j] * (1 - t) + d.R[k0 + 1, j] * t
+            assert np.abs(r[on_wall] - want).max() < 0.05, (label, float(np.abs(r[on_wall] - want).max()))
+        else:
+            top_v = v[np.abs(v[:, 2] - z_hi) < 1e-6]
+            assert np.allclose(top_v[:, :2], d.P[-1], atol=1e-4), label
+            cut_v = d.lid_band[1][0]
+            assert np.allclose(cut_v, d.P[int(round(z_lo / d.dz))], atol=0.15), label
+        # the rim sits on the step all the way round, flush with the wall under it
+        rim = v[np.abs(v[:, 2] - z_lo) < 1e-6]
+        under = body[np.abs(body[:, 2] - z_lo) < 1e-6]
+        assert abs(np.hypot(rim[:, 0], rim[:, 1]).max() - np.hypot(under[:, 0], under[:, 1]).max()) < 0.05, label
+        # the fit: the lid's skirt clears the neck everywhere, by the clearance on a slip-fit collar; a done-up
+        # thread has half-clearance flank gap at 0 deg so it pulls snug without binding early
+        z = np.linspace(s["z0"], s["z_top"], 120)
+        gap = lid_mod.lid_inside(s, z) - lid_mod.neck_profile(s, z)
+        if s["kind"] == SCREW_LID:
+            assert 0.4 * s["clearance"] <= gap.min() <= 0.6 * s["clearance"] + 0.03, (label, float(gap.min()))
+            assert s["depth"] > 0.4 and s["turns"] > 1.5, (label, s["depth"], s["turns"])
+            assert "patterns line up" in d.info()["Lid"], label
+        else:
+            assert gap.min() >= s["clearance"] - 1e-9, (label, float(gap.min()))
+            assert "key" in d.info()["Lid"], label
+        # the lid prints in the colour of the band it carries on
+        if p.colour_style == BANDS:
+            assert d.export_parts()[-1][0] == d.bands[-1][1], label
+
+    # drawn outline that folds back angularly around the axis falls back gracefully to a plain lid
+    d_fold = VaseDesign(VaseParams(height=90.0, shape1=DRAWN, repeat1=5, lid=SLIP_LID))
+    assert d_fold.seam_spec is None and d_fold.lid_verts is not None and any("plain instead" in n for n in d_fold.notes)
+
+    # nowhere to put it: a plain lid instead, and it says why
+    d = VaseDesign(plain(height=30.0, lid=SCREW_LID, lid_height=20.0))
+    assert d.seam_spec is None and d.lid_verts is not None and any("plain instead" in n for n in d.notes)
+    # off: the plain lid, with its grip ribs
+    p = plain(height=90.0, lid=SCREW_LID, lid_seamless=False)
+    assert wanted(p, "lid_grip") and wanted(p, "lid_seamless") and VaseDesign(p).seam_spec is None
+    assert not wanted(plain(lid=SCREW_LID), "lid_grip")
 
 
 def main(words=()):
