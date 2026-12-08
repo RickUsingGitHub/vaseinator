@@ -414,6 +414,177 @@ def build_screw_lid(spec: dict, p, draft: bool = False):
     return verts, faces, _face_lean(verts, faces)
 
 
+# ------------------------------------------------------------------ seamless lids
+# The vase is designed at its full height, lid and all. The top band of its surface - pattern, twist, colour and
+# shape - becomes the outside of the lid, so put on, the lid carries the vase straight on. Below the band the
+# vase steps in to a neck (a plain keyed collar for a slip-fit lid, a thread for a screw-on one) that the lid's
+# skirt goes over; the lid's rim sits on the step, flush with the wall underneath it.
+#
+# Everything is built where it is when the lid is on (the vase's own frame), then the lid is turned over -
+# a half turn about the x axis, a proper rotation, so its thread stays right-handed - to print on its top.
+SEAM_STEP = 0.05          # the step from the wall to the neck: this much up, so the mesh has no flat wall
+SEAM_TOP_GAP = 0.4        # room between the top of the neck and the lid's ceiling (mm)
+KEY_HALF = 1.5            # a slip-fit collar's alignment key: half its width (mm) ...
+KEY_RAMP = 0.6            # ... and the width of its sloping sides (mm)
+
+
+def _loop_angles(loop):
+    """Angles round the axis for a ring of points matching ``loop``'s points one for one: the points' own
+    angles, unwrapped - or None if the loop doubles back on itself round the axis (a lobe swelling out past
+    its neck), where a ring round the axis can't follow it point for point."""
+    loop = np.asarray(loop, dtype=float)
+    a = np.unwrap(np.arctan2(loop[:, 1], loop[:, 0]))
+    step = np.diff(np.concatenate([a, [a[0] + TAU]]))
+    return a if (step > 0).all() else None
+
+
+def _key(phi, r: float, height: float, half: float, center: float = 0.0):
+    """A raised key round angle ``center``, by angle: ``height`` mm across ``half`` mm each side, sloping off over
+    KEY_RAMP."""
+    d = np.abs(np.mod(phi - center + math.pi, TAU) - math.pi) * r
+    return height * np.clip((half + KEY_RAMP - d) / KEY_RAMP, 0.0, 1.0)
+
+
+def seamless_spec(z_band, O_band, I_cut, wall: float, p, H: float, z_cut: float):
+    """The sizes of a seamless lid and the neck it goes on, from the top band of the vase's outer wall
+    (rows ``O_band`` at heights ``z_band``, from ``z_cut`` up to the top ``H``) and its inner wall at the cut.
+    Returns (spec, None), or (None, why not)."""
+    O_band = np.asarray(O_band, dtype=float)
+    r_band = float(np.hypot(O_band[..., 0], O_band[..., 1]).min())     # the narrowest the lid's outside gets
+    c, t = float(p.lid_clearance), float(p.lid_thickness)
+    flank_deg = max(min(float(p.max_overhang) - 2.0, 45.0), 20.0)
+    max_tan = math.tan(math.radians(flank_deg))
+    lid_wall = max(float(wall), 1.8)
+    vwall = max(float(wall), 1.2)
+    z0, z_top = z_cut + SEAM_STEP, H - t - SEAM_TOP_GAP
+    neck_h = z_top - z0
+    if neck_h < 3.0:
+        return None, "the lid is too shallow for a neck under it"
+    phi = _loop_angles(O_band[0])
+    if phi is None or _loop_angles(I_cut) is None:
+        return None, "the outline folds back on itself round the middle where the lid would start"
+    narrow = "the top is too narrow for a neck inside the lid"
+    spec = dict(kind=int(p.lid), clearance=c, cap_t=t, max_tan=max_tan, flank_deg=flank_deg, lid_wall=lid_wall,
+                wall=vwall, z_cut=float(z_cut), z0=z0, z_top=z_top, H=float(H), neck_h=neck_h, phi=phi,
+                r_band=r_band, seamless=True)
+    if int(p.lid) == 2:                                   # screw-on
+        pitch = float(p.lid_thread_pitch)
+        flat_crest = flat_root = 0.16
+        flank_w = 0.5 * (1.0 - flat_root - flat_crest)
+        depth = min(0.35 * pitch, flank_w * pitch * max_tan)
+        r_major = r_band - lid_wall - c
+        r_minor = r_major - depth
+        r_in = r_minor - vwall
+        if r_in < 2.0:
+            return None, narrow
+        lead_top, lead_bot = min(1.0, 0.2 * neck_h), min(0.8, 0.15 * neck_h)
+        # put on and done up, the thread pulls the lid's rim down on the step: pre-compensate half the
+        # radial clearance so axial play is taken up cleanly while keeping positive flank clearance at 0 deg
+        shift = 0.5 * c / (depth / (flank_w * pitch))
+        spec.update(pitch=pitch, flat_crest=flat_crest, flat_root=flat_root, depth=depth, r_major=r_major,
+                    r_minor=r_minor, r_root=r_major + c, r_in=r_in, lead_top=lead_top, lead_bot=lead_bot,
+                    fade=max(0.45 * pitch, 1.6 * depth / max_tan), shift=shift,
+                    turns=(neck_h - lead_top - lead_bot) / pitch)
+    else:                                                  # slip-fit: a plain collar with a key to line it up
+        r_col_min = np.hypot(O_band[..., 0], O_band[..., 1]).min(axis=0)
+        phi_key = float(phi[int(np.argmax(r_col_min))])
+        key = min(0.8, 0.35 * lid_wall)
+        r_li = r_band - lid_wall - 0.5 * key
+        r_c = r_li - c
+        r_in = r_c - vwall
+        if r_in < 2.0:
+            return None, narrow
+        spec.update(r_li=r_li, r_collar=r_c, r_in=r_in, key=key, phi_key=phi_key)
+    spec["Cin"] = np.stack([spec["r_in"] * np.cos(phi), spec["r_in"] * np.sin(phi)], axis=-1)
+    return spec, None
+
+
+def neck_profile(spec: dict, z):
+    """The outside of a seamless lid's neck on the vase: radius (len(z), N) at heights z, angles spec['phi']."""
+    phi = spec["phi"]
+    z = np.asarray(z, dtype=float)
+    if spec["kind"] == 2:
+        env = thread_envelope(z, spec["z0"] + spec["lead_bot"], spec["z_top"] - spec["lead_top"], spec["fade"])
+        u = z[:, None] / spec["pitch"] - phi[None, :] / TAU
+        prof = thread_profile(u, spec["flat_crest"], spec["flat_root"])
+        r = spec["r_minor"] + spec["depth"] * np.minimum(prof, env[:, None])
+    else:
+        bevel_h = min(0.7, 0.2 * spec["neck_h"])
+        # the key slopes off below the bevel at the top: a gentle lead-in into the lid's slot
+        ramp_top = spec["z_top"] - bevel_h
+        taper = np.clip((ramp_top - z) / 1.6, 0.0, 1.0)
+        r = spec["r_collar"] + _key(phi, spec["r_collar"], spec["key"], KEY_HALF, spec["phi_key"])[None, :] * taper[:, None]
+    bevel_h = min(0.7, 0.2 * spec["neck_h"])
+    bevel_d = min(0.5, 0.35 * spec["wall"], bevel_h * spec["max_tan"])
+    return r - bevel_d * np.clip((z - (spec["z_top"] - bevel_h)) / max(bevel_h, 1e-6), 0.0, 1.0)[:, None]
+
+
+def lid_inside(spec: dict, z):
+    """The inside of a seamless lid's skirt, where it is when on: radius (len(z), N) at heights z."""
+    phi = spec["phi"]
+    z = np.asarray(z, dtype=float)
+    z_cut, z_ceil = spec["z_cut"], spec["H"] - spec["cap_t"]
+    if spec["kind"] == 2:
+        env = thread_envelope(z, z_cut + 0.6, z_ceil - 0.3, spec["fade"])
+        u = (z[:, None] - spec["shift"]) / spec["pitch"] - phi[None, :] / TAU
+        prof = thread_profile(u, spec["flat_crest"], spec["flat_root"])
+        r = spec["r_root"] - spec["depth"] * np.minimum(1.0 - prof, env[:, None])
+    else:
+        groove = _key(phi, spec["r_li"], spec["key"], KEY_HALF + spec["clearance"], spec["phi_key"])
+        r = np.broadcast_to(spec["r_li"] + groove[None, :], (len(z), len(phi))).copy()
+    entry_h = min(0.8, 0.2 * (z_ceil - z_cut))
+    entry_w = min(0.45, 0.3 * spec["lid_wall"], entry_h * spec["max_tan"])
+    return r + entry_w * np.clip((z_cut + entry_h - z) / max(entry_h, 1e-6), 0.0, 1.0)[:, None]
+
+
+def seam_neck_rows(spec: dict, draft: bool = False):
+    """A seamless lid's neck, to go on the vase above the step: (z, O, I) rows, from just above the cut."""
+    dz = 0.5 if draft else 0.22
+    z = np.linspace(spec["z0"], spec["z_top"], max(int(math.ceil(spec["neck_h"] / dz)), 10) + 1)
+    r = neck_profile(spec, z)
+    c, s = np.cos(spec["phi"])[None, :], np.sin(spec["phi"])[None, :]
+    O = np.stack([r * c, r * s], axis=-1)
+    I = np.broadcast_to(spec["Cin"][None], O.shape).copy()
+    return z, O, I
+
+
+def to_print(verts, H: float):
+    """A lid built where it sits on the vase, turned over to print on its top: half a turn about x."""
+    v = np.asarray(verts, dtype=float).copy()
+    v[:, 1] = -v[:, 1]
+    v[:, 2] = H - v[:, 2]
+    return v
+
+
+def build_seamless_lid(z_band, O_band, spec: dict, draft: bool = False):
+    """A seamless lid: its outside the top band of the vase's wall (rows ``O_band`` at heights ``z_band``), its
+    top the vase's top, its skirt going over the neck. Built on the vase, then turned over to print on its top
+    on z = 0. Returns ``(verts, faces, lean)``."""
+    z_band = np.asarray(z_band, dtype=float)
+    O_band = np.asarray(O_band, dtype=float)
+    H, z_cut = spec["H"], spec["z_cut"]
+    z_ceil = H - spec["cap_t"]
+    dz = 0.5 if draft else 0.22
+    z_in = np.linspace(z_cut, z_ceil, max(int(math.ceil((z_ceil - z_cut) / dz)), 8) + 1)
+    R = lid_inside(spec, z_in)
+    phi = spec["phi"]
+    P_in = np.stack([R * np.cos(phi)[None, :], R * np.sin(phi)[None, :]], axis=-1)
+
+    v_out, f_out, o_first, o_last = _grid_xy(z_band, O_band)
+    v_in, f_in, i_first, i_last = _grid_xy(z_in, P_in)
+    no, ni = len(v_out), len(v_in)
+    verts = np.concatenate([v_out, v_in, [[0.0, 0.0, z_ceil]]], axis=0)
+    faces = np.concatenate([
+        f_out,
+        f_in[:, ::-1] + no,                                        # the skirt's inside, facing in
+        _annulus(o_first, i_first + no)[:, ::-1],                  # the rim, facing down onto the step
+        o_last[sections.triangulate(O_band[-1])],                  # the top: the vase's top, facing up
+        _fan(no + ni, i_last + no, up=False),                      # the ceiling inside, facing down
+    ], axis=0)
+    verts = to_print(verts, H)
+    return verts, faces, _face_lean(verts, faces)
+
+
 def place_beside(lid_verts, vase_verts, gap: float = 10.0):
     """Shift ``lid_verts`` along +X so it sits cleanly beside ``vase_verts`` on z = 0."""
     v = np.asarray(lid_verts, dtype=float).copy()

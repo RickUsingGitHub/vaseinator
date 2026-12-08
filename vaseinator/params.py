@@ -177,6 +177,8 @@ class VaseParams:
     lid_clearance: float = 0.35   # radial clearance between vase and lid for a smooth fit (mm)
     lid_thread_pitch: float = 3.2 # screw-on: thread pitch (mm per turn)
     lid_grip: bool = True         # screw-on: subtle grip ribs round the outside of the lid
+    lid_seamless: bool = True     # the lid's outside carries the vase on - shape, pattern and colour - so on, it
+    #                               looks like one piece (the vase's height is then with its lid on)
 
     # --- printing -----------------------------------------------------------
     vase_mode: int = FAKE_VASE    # real: spiral vase mode, one solid, one colour (slicers won't change
